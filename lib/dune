@@ -1,0 +1,10 @@
+(library
+ (name lib)
+ (libraries stdio base domainslib owl sofo)
+ (preprocess
+  (pps ppx_sexp_message ppx-forward-torch)))
+
+(env
+ (dev
+  (flags
+   (:standard -warn-error -A))))

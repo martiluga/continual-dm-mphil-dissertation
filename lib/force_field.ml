@@ -25,7 +25,10 @@ struct
       ; rho = 0.95 (* stickiness *)
       }
 
-  let beta = [| 0.6; 0.3; 0.1 |]
+  let beta =
+    let z = Float.(1. / 3.) in
+    [| z; z; z |]
+
   let num_domains = 15
 
   let sample ~n_steps batch_size =
@@ -45,5 +48,7 @@ struct
     let n_steps = Array.length sessions.(0).active in
     List.init n_steps ~f:(fun t ->
       Array.map sessions ~f:(fun s -> s.contexts.(s.active.(t)))
-      |> Tensor.of_float1 ~device)
+      |> Tensor.of_float1 ~device
+      |> Tensor.reshape ~shape:[ -1; 1 ]
+      |> fun x -> Tensor.(x + randn_like x))
 end

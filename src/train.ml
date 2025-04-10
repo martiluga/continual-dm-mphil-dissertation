@@ -7,172 +7,258 @@ open Typ
 
 let in_dir = Cmdargs.in_dir "-d"
 let file = "info"
+let primal_detach (x, _) = Tensor.detach x
 
 let _ =
   match Cmdargs.get_string "-reuse" with
   | None -> Bos.Cmd.(v "rm" % "-f" % in_dir file) |> Bos.OS.Cmd.run |> ignore
   | Some _ -> ()
 
-let batch_size = 64
-let dim = 32
+let batch_size = 128
+let dim = 16
 let t_max = 1000
-let eta _ = Cmdargs.(get_float "-lr" |> default 0.1)
+
+let eta =
+  let eta0 = Cmdargs.(get_float "-lr" |> default 0.1) in
+  fun k -> Float.(eta0 / sqrt (1. + of_int k))
+
 let to_ba = Tensor.to_bigarray ~kind:base.ba_kind
 
 let config_sofo k =
   Optimizer.Config.SOFO.
     { base
     ; learning_rate = Some (eta k)
-    ; n_tangents = 64
+    ; n_tangents = 256
     ; rank_one = false
     ; sqrt = false
-    ; damping = Some 1e-4
+    ; damping = Some 1e-6
     ; momentum = None
     }
 
+(*
+   let config_adam k =
+  Optimizer.Config.Adam.
+    { default with base; learning_rate = Some (eta k); beta_2 = 0.99; eps = 1e-4 }
+*)
+
 let config = config_sofo
 
-include struct
-  type ('a, 'rnn) p = { rnn : 'rnn } [@@deriving prms]
-end
+module R = Rnn.Make (struct
+    type a = float
+    type b = Bigarray.float32_elt
+
+    let base = base
+    let batch_size = batch_size
+    let dim = dim
+  end)
 
 (* SOFO wrapper *)
 module M = struct
-  module P = Make (Prms.P) (Rnn.P)
+  (* type of parameters we're optimising *)
+  module P = R.P
 
-  type data = Tensor.t list
+  type data = Task.data
   type args = unit
 
-  let loss_and_ggn ~(w : P.M.t) (y : data) =
-    let open Rnn in
-    let open Maths in
-    let h = None
-    and fb = None in
-    let bs = List.hd_exn (Tensor.shape (List.hd_exn y)) in
-    let ones_bs = Maths.const (Tensor.ones ~device:base.device ~kind:base.kind [ bs ]) in
-    (* replicate w_out batch_size times *)
-    let w_out =
-      List.init bs ~f:(fun _ -> reshape w.rnn.w_out ~shape:(1 :: shape w.rnn.w_out))
-      |> concat_list ~dim:0
+  let times = List.range 0 t_max
+
+  (* custom forward-differentiation thorugh log_sigmoid *)
+  let log_sigmoid (u, du) =
+    let y = Tensor.log_sigmoid u in
+    let dy =
+      let f du = Tensor.(du * (f 1. - sigmoid u)) in
+      Option.map du ~f:(function
+        | Maths.Direct dx -> Maths.Direct (f dx)
+        | Maths.Lazy dx -> Maths.Direct (f (dx ())))
     in
-    let _, _, _, loss, ggn =
+    y, dy
+
+  let current_acc = ref 0.5
+  let current_acc_timecourse = ref None
+
+  let at_time t ~shape x =
+    x
+    |> Tensor.slice ~dim:0 ~start:(Some t) ~end_:(Some Int.(t + 1)) ~step:1
+    |> Tensor.reshape ~shape
+
+  let to_int_tensor =
+    Tensor.(to_dtype ~non_blocking:false ~copy:true ~dtype:Torch_core.Kind.(T i32))
+
+  let one_step ~prms ~data ~labels ~state ~feedback t =
+    let open Task in
+    let open Maths in
+    let stimulus = data.stimuli |> at_time t ~shape:[ batch_size; 2 ] |> const in
+    let channel = data.channels |> at_time t ~shape:[ batch_size; 2 ] |> const in
+    let labels = labels |> at_time t ~shape:[ batch_size; 1 ] |> const in
+    let motor_boundary =
+      data.motor_boundaries |> at_time t ~shape:[ batch_size; 2 ] |> const
+    in
+    let reward_fun u : t =
+      let choices = Tensor.(f 0.5 * (f 1. + sign (primal_detach u))) |> to_int_tensor in
+      let labels = primal_detach labels |> to_int_tensor in
+      Tensor.(eq_tensor choices labels)
+      |> Tensor.to_dtype ~dtype:base.kind ~non_blocking:true ~copy:true
+      |> const
+    in
+    let return =
+      R.update ~prms ~feedback ~stimulus ~channel ~motor_boundary ~reward_fun state
+    in
+    let feedback = concat ~dim:1 return.movement (return.reward - return.baseline) in
+    return, feedback
+
+  let loss_and_ggn ~(prms : P.M.t) data =
+    let open Task in
+    let open Maths in
+    let state = R.init_state () in
+    (* work out the desired labels given the stimlui and boundaries *)
+    let labels =
+      let z =
+        Tensor.einsum ~equation:"tmi,tmj->tm" [ data.stimuli; data.boundaries ] ~path:None
+      in
+      Tensor.(f 0.5 * (f 1. + sign z))
+    in
+    let _, _, loss, ggn, accs =
       List.fold
-        y
-        ~init:(h, fb, w_out, f 0., f 0.)
-        ~f:(fun (h, fb, w_out, loss, ggn) y ->
+        times
+        ~init:(state, None, f 0., f 0., [])
+        ~f:(fun (state, feedback, loss, ggn, accs) t ->
           Stdlib.Gc.major ();
-          let y = const y in
-          let h = forward ~ones_bs ~w:w.rnn ~fb h in
-          let u = readout_bs ~w:w_out h in
-          let alpha = relu (readout ~w:w.rnn.alpha h) in
-          let err = u - y in
-          let loss = loss + sqr err in
-          let fb = y in
+          let return, feedback = one_step ~prms ~data ~labels ~state ~feedback t in
+          let labels = labels |> at_time t ~shape:[ batch_size; 1 ] |> const in
+          let err = ((f 1. - labels) * return.logits) - log_sigmoid return.logits in
+          let loss = loss + err in
+          let acc = Tensor.mean (primal_detach return.reward) |> Tensor.to_float0_exn in
           let ggn =
-            let u_t = tangent err |> Option.value_exn |> const in
-            ggn + einsum [ u_t, "kij"; u_t, "lij" ] "kl"
+            try
+              let logits_t = tangent return.logits |> Option.value_exn |> const in
+              (* multiply  by the square root of the Hessian of the logp w.r.t. logits *)
+              let logits_t_precond =
+                let sqrt_hessian =
+                  let u = const (primal return.logits) in
+                  let emu = exp (neg u) in
+                  sqrt emu / (f 1. + exp (neg u))
+                in
+                logits_t * unsqueeze ~dim:0 sqrt_hessian
+              in
+              ggn + einsum [ logits_t_precond, "kij"; logits_t_precond, "lij" ] "kl"
+            with
+            | _ -> ggn
           in
-          (* learning rule on w_out *)
-          let w_out =
-            w_out - einsum [ alpha, "mi"; w.rnn.w_err, "ij"; err, "mi"; h, "mj" ] "mji"
-          in
-          Some h, Some fb, w_out, loss, ggn)
+          return.state, Some feedback, loss, ggn, acc :: accs)
     in
     let loss = squeeze ~dim:1 loss / f Float.(of_int t_max) in
-    loss, Tensor.(primal ggn / f Float.(of_int bs * of_int t_max))
+    let acc_timecourse =
+      List.rev accs |> Array.of_list |> fun x -> Mat.of_array x (-1) 1
+    in
+    current_acc := Mat.mean' acc_timecourse;
+    let acc_timecourse =
+      match !current_acc_timecourse with
+      | Some a -> Mat.((a *$ 0.98) + (acc_timecourse *$ 0.02))
+      | None -> acc_timecourse
+    in
+    current_acc_timecourse := Some acc_timecourse;
+    loss, Tensor.(primal ggn / f Float.(of_int batch_size * of_int t_max))
 
-  let f ~update ~data:y ~init ~args:() (w : P.M.t) =
-    let loss, ggn = loss_and_ggn ~w y in
-    let s = Linalg.svdvals (Tensor.to_bigarray ~kind:base.ba_kind ggn) in
-    Mat.(save_txt ~out:(in_dir "svals") (transpose s));
+  let f ~update ~data ~init ~args:() (prms : P.M.t) =
+    let loss, ggn = loss_and_ggn ~prms data in
+    (try
+       (* save singular values of the GGN for helpful diagnoses *)
+       let s = Linalg.svdvals (to_ba ggn) in
+       Mat.(save_txt ~out:(in_dir "svals") (transpose s))
+     with
+     | _ -> ());
     match update with
     | `loss_only u -> u init (Some loss)
     | `loss_and_ggn u -> u init (Some (loss, Some ggn))
 
-  let for_plotting xs =
-    xs |> Tensor.concat ~dim:1 |> Tensor.to_bigarray ~kind:base.ba_kind |> Mat.transpose
-
-  let simulate ~(w : P.M.t) (y : data) =
+  let simulate ~(prms : P.M.t) data =
+    let open Task in
     let open Rnn in
     let open Maths in
-    let h = None
-    and fb = None in
-    (* replicate w_out batch_size times *)
-    let bs = List.hd_exn (Tensor.shape (List.hd_exn y)) in
-    let ones_bs = Maths.const (Tensor.ones ~device:base.device ~kind:base.kind [ bs ]) in
-    let w_out =
-      List.init bs ~f:(fun _ -> reshape w.rnn.w_out ~shape:(1 :: shape w.rnn.w_out))
-      |> concat_list ~dim:0
+    let bs = List.nth_exn (Tensor.shape data.stimuli) 1 in
+    let state = R.init_state () in
+    (* work out the desired labels given the stimuli and boundaries *)
+    let labels =
+      let z =
+        Tensor.einsum ~equation:"tmi,tmj->tm" [ data.stimuli; data.boundaries ] ~path:None
+      in
+      Tensor.(f 0.5 * (f 1. + sign z))
     in
-    let _, _, _, us =
-      List.fold y ~init:(h, fb, w_out, []) ~f:(fun (h, fb, w_out, us) y ->
-        let y = const y in
-        let h = forward ~ones_bs ~w:w.rnn ~fb h in
-        let u = readout_bs ~w:w_out h in
-        let alpha = relu (readout ~w:w.rnn.alpha h) in
-        let err = u - y in
-        let fb = y in
-        (* learning rule on w_out *)
-        let w_out =
-          w_out - einsum [ alpha, "mi"; w.rnn.w_err, "ij"; err, "mi"; h, "mj" ] "mji"
-        in
-        Some h, Some fb, w_out, primal u :: us)
+    let _, _, accs, baselines =
+      List.fold
+        times
+        ~init:(state, None, [], [])
+        ~f:(fun (state, feedback, accs, baselines) t ->
+          Stdlib.Gc.major ();
+          let return, feedback = one_step ~prms ~data ~labels ~state ~feedback t in
+          let acc = Tensor.mean (primal_detach return.reward) |> Tensor.to_float0_exn in
+          let baseline = primal (reshape return.baseline ~shape:[ 1; bs ]) in
+          return.state, Some feedback, acc :: accs, baseline :: baselines)
     in
-    List.rev us
+    let accs = List.rev accs |> Array.of_list |> fun x -> Mat.(of_array x (-1) 1) in
+    let baselines =
+      List.rev baselines
+      |> Tensor.concatenate ~dim:0
+      |> Tensor.to_bigarray ~kind:base.ba_kind
+    in
+    accs, baselines
 end
 
-module C = Force_field.Make (struct
+module T = Task.Make (struct
     let device = base.device
-    let kind = base.kind
+    let n_tasks = 4
+    let stickiness = 0.95
   end)
-
-let save_contexts ~out session =
-  Array.map session ~f:(fun c -> Array.map c.Coin_session.active ~f:Float.of_int)
-  |> Mat.of_arrays
-  |> Mat.transpose
-  |> Mat.save_txt ~out
-
-let _ = if true then save_contexts ~out:(in_dir "sessions") (C.sample ~n_steps:1000 1)
 
 (* optimiser *)
 module O = Optimizer.SOFO (M)
 
-let make_data () = Stdlib.Domain.spawn (fun () -> C.sample ~n_steps:t_max batch_size)
-
 let optimise ~max_iter =
-  let rec loop ~k ~state ~data_promise =
-    Stdlib.Gc.major ();
+  let rec loop ~k ~skipped ~prev_state ~state =
+    Stdlib.Gc.full_major ();
     (* list of (noisy observation as input, x as label) *)
-    let sessions = Stdlib.Domain.join data_promise in
-    let new_data_promise = make_data () in
-    let data = C.data_for_net sessions in
-    let loss, new_state = O.step ~config:(config k) ~state ~data () in
-    (* avg error *)
-    Convenience.print [%message (k : int) (loss : float)];
-    (* push to dashboard *)
-    Mat.(
-      save_txt ~append:true ~out:(in_dir file) (of_array [| Float.of_int k; loss |] 1 2));
-    (* save the parameters every now and then *)
-    if k % 100 = 0
-    then (
-      let ba_params = M.P.value (O.params new_state) in
-      M.P.T.save ~kind:base.ba_kind ba_params ~out:(in_dir file ^ "_params.bin"));
-    if k % 10 = 0
-    then (
-      let session = C.sample ~n_steps:1000 5 in
-      save_contexts ~out:(in_dir "test_contexts") session;
-      let data = C.data_for_net session in
-      let theta = M.P.value (O.params new_state) |> M.P.map ~f:Maths.const in
-      let outputs = M.simulate ~w:theta data |> M.for_plotting in
-      Mat.(save_txt ~out:(in_dir "test_y") (M.for_plotting data));
-      Mat.(save_txt ~out:(in_dir "test_u") outputs));
-    if k < max_iter then loop ~k:(k + 1) ~state:new_state ~data_promise:new_data_promise
+    let prev_state, state, skipped =
+      try
+        let data = T.sample ~t_max batch_size in
+        let loss, new_state = O.step ~config:(config k) ~state ~data () in
+        Convenience.print
+          [%message (k : int) (loss : float) (!M.current_acc : float) (skipped : int)];
+        Mat.(
+          save_txt
+            ~append:true
+            ~out:(in_dir file)
+            (of_array
+               [| Float.of_int k; loss; !M.current_acc; Float.of_int skipped |]
+               1
+               4));
+        (* save the parameters every now and then *)
+        if k % 10 = 0
+        then (
+          Option.iter
+            !M.current_acc_timecourse
+            ~f:Mat.(save_txt ~out:(in_dir "acc_timecourse"));
+          let ba_params = M.P.value (O.params new_state) in
+          M.P.T.save ~kind:base.ba_kind ba_params ~out:(in_dir file ^ "_params.bin");
+          let data = T.sample_coherent ~t_max batch_size in
+          Owl.Dense.Matrix.Generic.save_txt ~out:(in_dir "ctxs") data.ctxs;
+          let theta = M.P.value (O.params new_state) |> M.P.map ~f:Maths.const in
+          let accs, vs = M.simulate ~prms:theta data in
+          Mat.(save_txt ~out:(in_dir "acc") accs);
+          Mat.(save_txt ~out:(in_dir "vs") vs));
+        state, new_state, skipped
+      with
+      | _ ->
+        Convenience.print [%message "skip"];
+        prev_state, state, skipped + 1
+    in
+    if k < max_iter then loop ~k:(k + 1) ~skipped ~prev_state ~state
   in
   let theta =
     match Cmdargs.get_string "-reuse" with
     | Some checkpoint -> M.P.T.load checkpoint |> M.P.map ~f:Prms.free
-    | None -> { rnn = Rnn.init ~base ~dim }
+    | None -> R.init ()
   in
-  loop ~k:0 ~state:(O.init theta) ~data_promise:(make_data ())
+  let state = O.init theta in
+  loop ~k:0 ~state ~prev_state:state ~skipped:0
 
-let _ = optimise ~max_iter:100000
+let _ = optimise ~max_iter:10000

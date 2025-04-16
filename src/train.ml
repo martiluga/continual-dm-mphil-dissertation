@@ -19,6 +19,7 @@ let dim = 64
 let t_max = 200
 let stickiness = 0.92
 let stay_at_least = 20
+let reg = 0.001
 
 let eta =
   let eta0 = Cmdargs.(get_float "-lr" |> default 0.1) in
@@ -30,7 +31,7 @@ let config_sofo k =
   Optimizer.Config.SOFO.
     { base
     ; learning_rate = Some (eta k)
-    ; n_tangents = 512
+    ; n_tangents = 128
     ; rank_one = false
     ; sqrt = false
     ; damping = Some 1e-8
@@ -46,18 +47,18 @@ let config_sofo k =
 let config = config_sofo
 
 module R = Rnn.Make (struct
-    type a = float
-    type b = Bigarray.float32_elt
-
-    let base = base
-    let batch_size = batch_size
     let dim = dim
+    let in_dim = 2
+    let out_dim = 2
+    let fb_dim = 3
+    let device = base.device
+    let kind = base.kind
   end)
 
 (* SOFO wrapper *)
 module M = struct
   (* type of parameters we're optimising *)
-  module P = R.P
+  module P = Rnn.P
 
   type data = Task.data
   type args = unit
@@ -81,25 +82,24 @@ module M = struct
     in
     z, dz
 
-  let current_acc = ref 0.5
-  let current_acc_timecourse = ref None
-
   let at_time t ~shape x =
     x
     |> Tensor.slice ~dim:0 ~start:(Some t) ~end_:(Some Int.(t + 1)) ~step:1
     |> Tensor.reshape ~shape
 
   let actual_reward x = Maths.(exp (f 2. * (x - f 1.)))
+  let current_acc = ref 0.
 
   let one_step ~prms ~data ~state ~feedback t =
     let open Task in
     let open Maths in
+    let batch_size = List.hd_exn (shape state.R.h) in
     let stimulus = data.stimuli |> at_time t ~shape:[ batch_size; 2 ] |> const in
     let reward_area = data.reward_areas |> at_time t ~shape:[ batch_size; 1 ] |> const in
     let reward_fun u : t =
       let ux = slice ~dim:1 ~start:(Some 0) ~end_:(Some 1) ~step:1 u in
       let uy = slice ~dim:1 ~start:(Some 1) ~end_:(Some 2) ~step:1 u in
-      let angle = atan2 uy ux in
+      let angle = atan2 ux uy in
       cos (angle - reward_area)
     in
     let return = R.update ~prms ~feedback ~stimulus ~reward_fun state in
@@ -107,47 +107,42 @@ module M = struct
     return, feedback
 
   let loss_and_ggn ~(prms : P.M.t) data =
+    let open Task in
     let open Maths in
-    let state = R.init_state prms.output_weights_init in
-    let _, _, loss, ggn, accs =
+    let batch_size = List.nth_exn (Tensor.shape data.stimuli) 1 in
+    let state = R.init_state ~batch_size prms.output_weights_init in
+    let _, _, loss, ggn =
       List.fold
         times
-        ~init:(state, None, f 0., f 0., [])
-        ~f:(fun (state, feedback, loss, ggn, accs) t ->
+        ~init:(state, None, f 0., f 0.)
+        ~f:(fun (state, feedback, loss, ggn) t ->
           Stdlib.Gc.major ();
           let return, feedback = one_step ~prms ~data ~state ~feedback t in
           let loss =
             loss
             - return.reward
-            + (f 0.001 * sum_dim ~keepdim:true ~dim:(Some [ 1 ]) (sqr state.h))
+            + (f reg * sum_dim ~keepdim:true ~dim:(Some [ 1 ]) (sqr state.h))
           in
           let acc =
             Tensor.mean (primal_detach (actual_reward return.reward))
             |> Tensor.to_float0_exn
           in
+          current_acc := acc;
           let ggn =
             try
               let z = tangent return.movement |> Option.value_exn |> const in
               let ht = tangent return.state.h |> Option.value_exn |> const in
               ggn
               + einsum [ z, "kij"; z, "lij" ] "kl"
-              + (f 0.001 * einsum [ ht, "kij"; ht, "lij" ] "kl")
+              + (f reg * einsum [ ht, "kij"; ht, "lij" ] "kl")
             with
-            | _ -> ggn
+            | _ ->
+              Stdio.print_endline "error in GGN!";
+              ggn
           in
-          return.state, Some feedback, loss, ggn, acc :: accs)
+          return.state, Some feedback, loss, ggn)
     in
     let loss = squeeze ~dim:1 loss / f Float.(of_int t_max) in
-    let acc_timecourse =
-      List.rev accs |> Array.of_list |> fun x -> Mat.of_array x (-1) 1
-    in
-    current_acc := Mat.mean' acc_timecourse;
-    let acc_timecourse =
-      match !current_acc_timecourse with
-      | Some a -> Mat.((a *$ 0.98) + (acc_timecourse *$ 0.02))
-      | None -> acc_timecourse
-    in
-    current_acc_timecourse := Some acc_timecourse;
     loss, Tensor.(primal ggn / f Float.(of_int batch_size * of_int t_max))
 
   let f ~update ~data ~init ~args:() (prms : P.M.t) =
@@ -166,8 +161,8 @@ module M = struct
     let open Task in
     let open Rnn in
     let open Maths in
-    let bs = List.nth_exn (Tensor.shape data.stimuli) 1 in
-    let state = R.init_state prms.output_weights_init in
+    let batch_size = List.nth_exn (Tensor.shape data.stimuli) 1 in
+    let state = R.init_state ~batch_size prms.output_weights_init in
     let _, _, accs, baselines, acts =
       List.fold
         times
@@ -179,7 +174,7 @@ module M = struct
             Tensor.mean (primal_detach (actual_reward return.reward))
             |> Tensor.to_float0_exn
           in
-          let baseline = primal (reshape return.baseline ~shape:[ 1; bs ]) in
+          let baseline = primal (reshape return.baseline ~shape:[ 1; batch_size ]) in
           let act =
             primal
               (reshape
@@ -206,23 +201,26 @@ module T = Task.Make (struct
     let reward_area_min_sep = Float.(pi / 4.)
   end)
 
-(* optimiser *)
 module O = Optimizer.SOFO (M)
 
+(* main meta-training loop *)
 let optimise ~max_iter =
   let rec loop ~k ~skipped ~prev_state ~state =
     Stdlib.Gc.full_major ();
-    (* list of (noisy observation as input, x as label) *)
     let prev_state, state, skipped =
       try
+        (* generate task data for the whole batch *)
         let data =
           let kind = Task.Random in
           let ctxs = T.sample_ctxs ~kind ~stickiness ~stay_at_least ~t_max batch_size in
           T.sample ~ctxs:(ctxs, kind) ~t_max batch_size
         in
+        (* take one optimisation step with SOFO; this returns an updated optimiser state *)
         let loss, new_state = O.step ~config:(config k) ~state ~data () in
+        (* display some useful info to monitor progress *)
         Convenience.print
           [%message (k : int) (loss : float) (!M.current_acc : float) (skipped : int)];
+        (* save some useful info to file to plot progress; e.g. with gnuplot *)
         Mat.(
           save_txt
             ~append:true
@@ -234,22 +232,21 @@ let optimise ~max_iter =
         (* save the parameters every now and then *)
         if k % 10 = 0
         then (
-          Option.iter
-            !M.current_acc_timecourse
-            ~f:Mat.(save_txt ~out:(in_dir "acc_timecourse"));
-          let ba_params = M.P.value (O.params new_state) in
+          let prms = M.P.value (O.params new_state) in
           M.P.T.save
             ~kind:base.ba_kind
-            ba_params
+            prms
             ~out:(in_dir (Printf.sprintf "params_%i.bin" k));
+          (* save an example run with coherent context switches so we can see how well
+             the network learns within-episode as meta-training progresses *)
           let data =
             let kind = Task.Coherent in
             let ctxs = T.sample_ctxs ~kind ~stickiness ~stay_at_least ~t_max batch_size in
             T.sample ~ctxs:(ctxs, kind) ~t_max batch_size
           in
           Owl.Dense.Matrix.Generic.save_txt ~out:(in_dir "ctxs") (fst data.ctxs);
-          let theta = M.P.value (O.params new_state) |> M.P.map ~f:Maths.const in
-          let accs, vs, acts = M.simulate ~prms:theta data in
+          let prms = M.P.map prms ~f:Maths.const in
+          let accs, vs, acts = M.simulate ~prms data in
           Mat.(save_txt ~out:(in_dir "acc") accs);
           Mat.(save_txt ~out:(in_dir "acts") acts);
           Mat.(save_txt ~out:(in_dir "vs") vs));
@@ -261,12 +258,12 @@ let optimise ~max_iter =
     in
     if k < max_iter then loop ~k:(k + 1) ~skipped ~prev_state ~state
   in
-  let theta =
+  let prms =
     match Cmdargs.get_string "-reuse" with
     | Some checkpoint -> M.P.T.load ~device:base.device checkpoint |> M.P.map ~f:Prms.free
     | None -> R.init ()
   in
-  let state = O.init theta in
+  let state = O.init prms in
   loop ~k:0 ~state ~prev_state:state ~skipped:0
 
-let _ = optimise ~max_iter:100
+let _ = optimise ~max_iter:1000

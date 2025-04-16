@@ -4,8 +4,6 @@ open Forward_torch
 module Arr = Owl.Dense.Ndarray.S
 module Mat = Owl.Dense.Matrix.S
 
-let print s = Stdio.print_endline (Sexp.to_string_hum s)
-
 include struct
   type 'a t =
     { bias : 'a
@@ -24,34 +22,37 @@ include struct
   [@@deriving prms]
 end
 
-module Make (X : sig
-    type a
-    type b
+module P = Make (Prms.P)
 
+module Make (X : sig
     val dim : int
-    val batch_size : int
-    val base : (a, b) Sofo.Optimizer.Config.Base.t
+    val in_dim : int
+    val out_dim : int
+    val fb_dim : int
+    val device : Torch.Device.t
+    val kind : Torch_core.Kind.packed
   end) =
 struct
   open X
-  module P = Make (Prms.P)
 
-  let in_dim = 2
-  let out_dim = 2
-  let feedback_dim = 3
+  let ones_bs = Hashtbl.create ~size:2 (module Int)
 
   (* some shorthand functions *)
-  let constant x dims = Tensor.(f x * ones ~device:base.device ~kind:base.kind dims)
 
-  let gaussian ~sigma dims =
-    Tensor.(f sigma * randn ~device:base.device ~kind:base.kind dims)
+  let constant x dims = Tensor.(f x * ones ~device:X.device ~kind:X.kind dims)
+  let gaussian ~sigma dims = Tensor.(f sigma * randn ~device:X.device ~kind:X.kind dims)
 
-  let uniform ~sigma dims =
-    Tensor.(
-      f Float.(-sigma)
-      + (f Float.(2. * sigma) * rand ~device:base.device ~kind:base.kind dims))
+  let uniform ~a ~b dims =
+    Tensor.(f a + (f Float.(b - a) * rand ~device:X.device ~kind:X.kind dims))
 
-  let ones_bs = Maths.const (constant 1. [ batch_size ])
+  let ones_bs batch_size =
+    match Hashtbl.find ones_bs batch_size with
+    | Some o -> o
+    | None ->
+      let o = Maths.const (constant 1. [ batch_size ]) in
+      Hashtbl.add_exn ones_bs ~key:batch_size ~data:o;
+      o
+
   let nonlinearity x = Maths.relu x
 
   let maybe_add m w u =
@@ -66,10 +67,12 @@ struct
     ; output_weights : 'a
     }
 
-  let init_state output_weights_init =
+  let init_state ~batch_size output_weights_init =
     let open Maths in
     let h = const (constant 0. [ batch_size; dim ]) in
-    let output_weights = einsum [ ones_bs, "m"; output_weights_init, "ij" ] "mij" in
+    let output_weights =
+      einsum [ ones_bs batch_size, "m"; output_weights_init, "ij" ] "mij"
+    in
     { h; output_weights }
 
   type 'a return =
@@ -84,6 +87,9 @@ struct
 
   let update ~(prms : P.M.t) ~feedback ~stimulus ~reward_fun state =
     let open Maths in
+    (* retrieve batch size from size of h *)
+    let batch_size = List.hd_exn (Maths.shape state.h) in
+    let ones_bs = ones_bs batch_size in
     (* update network activity *)
     let h =
       List.fold steps ~init:state.h ~f:(fun h _ ->
@@ -129,24 +135,20 @@ struct
     in
     { state = { h; output_weights }; movement; reward; baseline }
 
+  (* some sensible initialisation of the parameters *)
   let init () =
-    { bias =
-        Prms.free
-          (let z = uniform ~sigma:1. [ dim ] in
-           Tensor.(f 1. + z))
-    ; recurrent_weights =
-        (let sigma = Float.(0.5 / sqrt (of_int dim)) in
-         Prms.free (gaussian ~sigma [ dim; dim ]))
+    let z = Float.(1. / sqrt (of_int dim)) in
+    { bias = Prms.free (uniform ~a:0. ~b:2. [ dim ])
+    ; recurrent_weights = Prms.const (gaussian ~sigma:Float.(0.4 * z) [ dim; dim ])
     ; input_weights = Prms.free (gaussian ~sigma:1.0 [ in_dim; dim ])
-    ; output_weights_init =
-        Prms.free (gaussian ~sigma:Float.(1.0 / sqrt (of_int dim)) [ dim; out_dim ])
-    ; feedback_weights = Prms.free (gaussian ~sigma:0.01 [ feedback_dim; dim ])
+    ; output_weights_init = Prms.free (gaussian ~sigma:z [ dim; out_dim ])
+    ; feedback_weights = Prms.free (gaussian ~sigma:0.01 [ fb_dim; dim ])
     ; bias_baseline = Prms.free (constant 0.3 [ 1 ])
     ; weights_baseline = Prms.free (gaussian ~sigma:0. [ dim; 1 ])
-    ; err_bias_post = Prms.free (constant 1. [ out_dim ])
-    ; err_bias_pre = Prms.free (constant 1. [ dim ])
-    ; err_weights_pre = Prms.free (gaussian ~sigma:0. [ dim; dim ])
-    ; err_weights_post = Prms.free (gaussian ~sigma:0. [ dim; out_dim ])
+    ; err_bias_post = Prms.const (constant 1. [ out_dim ])
+    ; err_bias_pre = Prms.const (constant 1. [ dim ])
+    ; err_weights_pre = Prms.const (gaussian ~sigma:0. [ dim; dim ])
+    ; err_weights_post = Prms.const (gaussian ~sigma:0. [ dim; out_dim ])
     ; learning_rate = Prms.free (constant 0.001 [ 1 ])
     }
 end

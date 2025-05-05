@@ -1,7 +1,7 @@
 (executable
  (name train)
  (modules train)
- (libraries cmdargs bos lib sofo-test-framework)
+ (libraries cmdargs bos lib)
  (preprocess
   (pps ppx_sexp_message ppx-forward-torch)))
 

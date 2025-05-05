@@ -23,21 +23,27 @@ let stay_at_least = 20
 let reg = 0.001
 let to_ba = Tensor.to_bigarray ~kind:base.ba_kind
 
+(* configuration of the SOFO optimizer *)
 let config =
-  let eta0 = Cmdargs.(get_float "-lr" |> default 0.1) in
-  fun k ->
+  let eta0 = Cmdargs.(get_float "-lr" |> default 0.0001) in
+  fun k (* current iteration *) ->
     Optimizer.Config.SOFO.
       { base
       ; learning_rate =
           (* here you can introduce optional learning rate decay *)
-          Some Float.(eta0 / sqrt (1. + (0. * of_int k)))
+          Some Float.(eta0 / sqrt (1. + (of_int k / of_int 100)))
       ; n_tangents = 128
-      ; rank_one = false
+      ; damping =
+          Some 1e-8
+          (* too large damping = slow learning, potentially ineffective
+             to small damping = potentially unstable training *)
+      ; (* everything below shouldn't change *)
+        rank_one = false
       ; sqrt = false
-      ; damping = Some 1e-8
       ; momentum = None
       }
 
+(* instantiate the RNN module *)
 module R = Rnn.Make (struct
     let dim = dim
     let in_dim = 2
@@ -110,6 +116,7 @@ module M = struct
       in
       reward, (movement, logits)
     in
+    (* update the state of the RNN (which includes running some reward-based plasticity on some of its own weights *)
     let return = R.update ~prms ~feedback ~stimulus:(const stimulus) ~reward_fun state in
     let feedback = return.reward in
     return, label, feedback
@@ -128,6 +135,7 @@ module M = struct
           let return, label, feedback = one_step ~prms ~data ~state ~feedback t in
           let _, logits = return.collateral_info in
           let loss =
+            (* add the current cross-entropy loss to the loss accumulator *)
             loss
             + ((f 1. - const label) * logits)
             - log_sigmoid logits
@@ -173,6 +181,7 @@ module M = struct
     | `loss_only u -> u init (Some loss)
     | `loss_and_ggn u -> u init (Some (loss, Some ggn))
 
+  (* this is what Martina will have to re-code in python *)
   let simulate ~(prms : P.M.t) data =
     let open Task in
     let open Rnn in
@@ -245,6 +254,7 @@ let optimise ~max_iter =
         if k % 10 = 0
         then (
           let prms = M.P.value (O.params new_state) in
+          (* save a checkpoint of parameters *)
           M.P.T.save
             ~kind:base.ba_kind
             prms
@@ -270,12 +280,16 @@ let optimise ~max_iter =
     in
     if k < max_iter then loop ~k:(k + 1) ~skipped ~prev_state ~state
   in
+  (* initialise the parameters, optionally reusing a checkpoint *)
   let prms =
     match Cmdargs.get_string "-reuse" with
     | Some checkpoint -> M.P.T.load ~device:base.device checkpoint |> M.P.map ~f:Prms.free
     | None -> R.init ()
   in
+  (* initialise SOFO's state based on these initial parameters *)
   let state = O.init prms in
+  (* actually start the optimization loop *)
   loop ~k:0 ~state ~prev_state:state ~skipped:0
 
+(* let's optimise! *)
 let _ = optimise ~max_iter:1000

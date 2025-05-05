@@ -8,15 +8,17 @@ type ctxs_kind =
 
 type data =
   { stimuli : Tensor.t
-  ; reward_areas : Tensor.t
-  ; boundaries : Tensor.t
+  ; channels : Tensor.t
+  ; in_boundaries : Tensor.t
+  ; out_boundaries : Tensor.t
+  ; active_in_boundaries : Tensor.t
+  ; active_out_boundaries : Tensor.t
   ; ctxs : (int, Bigarray.int_elt) Owl_dense_matrix.Generic.t * ctxs_kind
   }
 
 module Make (X : sig
     val device : Device.t
     val n_ctxs : int
-    val reward_area_min_sep : float
   end) =
 struct
   open X
@@ -64,18 +66,11 @@ struct
   let sample ~ctxs ~t_max batch_size =
     let ctxs, ctxs_kind = ctxs in
     let stimuli = random_on_circle [ t_max; batch_size ] in
-    let reward_angles_1 = Arr.uniform ~a:0. ~b:Float.(2. * pi) [| batch_size; n_ctxs |] in
-    let reward_angles_2 =
-      Arr.(
-        reward_angles_1
-        + uniform
-            ~a:X.reward_area_min_sep
-            ~b:Float.((2. *. pi) - (2. * X.reward_area_min_sep))
-            [| batch_size; n_ctxs |])
-    in
-    let boundaries = random_on_circle [ batch_size; n_ctxs ] in
-    let data = Arr.zeros [| t_max; batch_size; 2 |] in
-    let reward_areas = Arr.zeros [| t_max; batch_size; 1 |] in
+    let channels = random_on_circle [ t_max; batch_size ] in
+    let in_boundaries = random_on_circle [ batch_size; n_ctxs ] in
+    let out_boundaries = random_on_circle [ batch_size; n_ctxs ] in
+    let active_in_boundaries = Arr.zeros [| t_max; batch_size; 2 |] in
+    let active_out_boundaries = Arr.zeros [| t_max; batch_size; 2 |] in
     for t = 0 to t_max - 1 do
       for i = 0 to batch_size - 1 do
         let ii =
@@ -84,24 +79,18 @@ struct
           | _ -> i
         in
         let ctx = Owl.Dense.Matrix.Generic.get ctxs t ii in
-        let boundary = Mat.get_slice [ [ i ]; [ ctx ] ] boundaries in
-        Mat.(set_slice [ [ t ]; [ i ] ] data boundary);
-        (* figure out which reward area is active *)
-        let active_reward_area =
-          let stimulus = Mat.(get_slice [ [ t ]; [ i ] ] stimuli) in
-          let which =
-            if Float.(Mat.(sum' (stimulus * boundary)) > 0.)
-            then reward_angles_1
-            else reward_angles_2
-          in
-          Arr.(reshape (get_slice [ [ i ]; [ ctx ] ] which) [| 1; 1; 1 |])
-        in
-        Mat.(set_slice [ [ t ]; [ i ] ] reward_areas active_reward_area)
+        let in_boundary = Mat.get_slice [ [ i ]; [ ctx ] ] in_boundaries in
+        let out_boundary = Mat.get_slice [ [ i ]; [ ctx ] ] out_boundaries in
+        Mat.(set_slice [ [ t ]; [ i ] ] active_in_boundaries in_boundary);
+        Mat.(set_slice [ [ t ]; [ i ] ] active_out_boundaries out_boundary)
       done
     done;
     { stimuli = Tensor.of_bigarray ~device stimuli
-    ; boundaries = Tensor.of_bigarray ~device data
-    ; reward_areas = Tensor.of_bigarray ~device reward_areas
+    ; channels = Tensor.of_bigarray ~device channels
+    ; in_boundaries = Tensor.of_bigarray ~device in_boundaries
+    ; out_boundaries = Tensor.of_bigarray ~device out_boundaries
+    ; active_in_boundaries = Tensor.of_bigarray ~device active_in_boundaries
+    ; active_out_boundaries = Tensor.of_bigarray ~device active_out_boundaries
     ; ctxs = ctxs, ctxs_kind
     }
 end

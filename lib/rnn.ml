@@ -18,6 +18,7 @@ include struct
     ; err_weights_post : 'a
     ; err_bias_post : 'a
     ; learning_rate : 'a
+    ; weight_decay : 'a
     }
   [@@deriving prms]
 end
@@ -77,9 +78,10 @@ struct
 
   type 'a return =
     { state : 'a state
-    ; movement : 'a
+    ; output : 'a
     ; reward : 'a
     ; baseline : 'a
+    ; collateral_info : 'a * 'a
     }
 
   let steps = List.range 0 5
@@ -101,14 +103,13 @@ struct
               |> maybe_add feedback prms.feedback_weights)))
     in
     let a = nonlinearity h in
-    let movement = einsum [ a, "mj"; state.output_weights, "mji" ] "mi" in
-    let movement = movement + (f 0.1 * const Tensor.(randn_like (primal movement))) in
+    let output = einsum [ a, "mj"; state.output_weights, "mji" ] "mi" in
     (* apply learning rule to w_out *)
     let baseline =
       einsum [ ones_bs, "m"; prms.bias_baseline, "i" ] "mi"
       + einsum [ a, "mj"; prms.weights_baseline, "ji" ] "mi"
     in
-    let reward = reward_fun movement in
+    let reward, collateral_info = reward_fun output in
     let dr = reward - baseline in
     let pre_learning_rates =
       let b = einsum [ ones_bs, "m"; prms.err_bias_pre, "i" ] "mi" in
@@ -119,10 +120,11 @@ struct
       sigmoid (b + (a *@ prms.err_weights_post))
     in
     let output_weights =
-      state.output_weights
+      let gamma = sigmoid prms.weight_decay in
+      einsum [ gamma, "a"; state.output_weights, "mkj" ] "mkj"
       + einsum
           [ dr, "mi" (* reward - baseline *)
-          ; movement, "mj" (* post-synaptic activity *)
+          ; output, "mj" (* post-synaptic activity *)
           ; a, "mk" (* pre-synaptic activity *)
           ; post_learning_rates, "mj" (* post-synaptic learning rates *)
           ; pre_learning_rates, "mk" (* pre-synaptic learning rates *)
@@ -130,16 +132,16 @@ struct
           ]
           "mkj"
     in
-    let output_weights =
+    (*let output_weights =
       output_weights / sqrt (sum_dim ~dim:(Some [ 1 ]) ~keepdim:true (sqr output_weights))
-    in
-    { state = { h; output_weights }; movement; reward; baseline }
+      in*)
+    { state = { h; output_weights }; output; reward; baseline; collateral_info }
 
   (* some sensible initialisation of the parameters *)
   let init () =
     let z = Float.(1. / sqrt (of_int dim)) in
     { bias = Prms.free (uniform ~a:0. ~b:2. [ dim ])
-    ; recurrent_weights = Prms.const (gaussian ~sigma:Float.(0.4 * z) [ dim; dim ])
+    ; recurrent_weights = Prms.free (gaussian ~sigma:Float.(0.4 * z) [ dim; dim ])
     ; input_weights = Prms.free (gaussian ~sigma:1.0 [ in_dim; dim ])
     ; output_weights_init = Prms.free (gaussian ~sigma:z [ dim; out_dim ])
     ; feedback_weights = Prms.free (gaussian ~sigma:0.01 [ fb_dim; dim ])
@@ -150,5 +152,6 @@ struct
     ; err_weights_pre = Prms.const (gaussian ~sigma:0. [ dim; dim ])
     ; err_weights_post = Prms.const (gaussian ~sigma:0. [ dim; out_dim ])
     ; learning_rate = Prms.free (constant 0.001 [ 1 ])
+    ; weight_decay = Prms.free (constant 3. [ 1 ])
     }
 end

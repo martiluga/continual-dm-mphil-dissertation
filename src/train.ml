@@ -4,6 +4,7 @@ open Forward_torch
 open Sofo
 open Lib
 open Typ
+module A = Owl.Dense.Matrix.Generic
 
 let in_dir = Cmdargs.in_dir "-d"
 let file = "info"
@@ -16,41 +17,32 @@ let _ =
 
 let batch_size = 256
 let dim = 64
-let t_max = 200
+let t_max = 400
 let stickiness = 0.92
 let stay_at_least = 20
 let reg = 0.001
-
-let eta =
-  let eta0 = Cmdargs.(get_float "-lr" |> default 0.1) in
-  fun k -> Float.(eta0 / sqrt (1. + (0. * of_int k)))
-
 let to_ba = Tensor.to_bigarray ~kind:base.ba_kind
 
-let config_sofo k =
-  Optimizer.Config.SOFO.
-    { base
-    ; learning_rate = Some (eta k)
-    ; n_tangents = 128
-    ; rank_one = false
-    ; sqrt = false
-    ; damping = Some 1e-8
-    ; momentum = None
-    }
-
-(*
-   let config_adam k =
-  Optimizer.Config.Adam.
-    { default with base; learning_rate = Some (eta k); beta_2 = 0.99; eps = 1e-4 }
-*)
-
-let config = config_sofo
+let config =
+  let eta0 = Cmdargs.(get_float "-lr" |> default 0.1) in
+  fun k ->
+    Optimizer.Config.SOFO.
+      { base
+      ; learning_rate =
+          (* here you can introduce optional learning rate decay *)
+          Some Float.(eta0 / sqrt (1. + (0. * of_int k)))
+      ; n_tangents = 128
+      ; rank_one = false
+      ; sqrt = false
+      ; damping = Some 1e-8
+      ; momentum = None
+      }
 
 module R = Rnn.Make (struct
     let dim = dim
     let in_dim = 2
     let out_dim = 2
-    let fb_dim = 3
+    let fb_dim = 1
     let device = base.device
     let kind = base.kind
   end)
@@ -65,46 +57,62 @@ module M = struct
 
   let times = List.range 0 t_max
 
-  (* custom forward-differentiation through atan2 *)
-  let atan2 (x, dx) (y, dy) =
-    let z = Tensor.atan2 y x in
-    (*  x/(x^2 + y^2) dy  - y/(x^2 + y^2) dx *)
-    let dz =
-      let n = Tensor.((x * x) + (y * y)) in
-      let fx dx = Tensor.(dx * neg y / n) in
-      let fy dy = Tensor.(dy * x / n) in
-      let t = Maths.tangent' in
-      match dx, dy with
-      | Some dx, Some dy -> Some (Maths.Direct Tensor.(fx (t dx) + fy (t dy)))
-      | Some dx, None -> Some (Maths.Direct (fx (t dx)))
-      | None, Some dy -> Some (Maths.Direct (fy (t dy)))
-      | None, None -> None
-    in
-    z, dz
-
   let at_time t ~shape x =
     x
     |> Tensor.slice ~dim:0 ~start:(Some t) ~end_:(Some Int.(t + 1)) ~step:1
     |> Tensor.reshape ~shape
 
-  let actual_reward x = Maths.(exp (f 2. * (x - f 1.)))
   let current_acc = ref 0.
+
+  let to_int_tensor =
+    Tensor.(to_dtype ~non_blocking:false ~copy:true ~dtype:Torch_core.Kind.(T i32))
+
+  (* custom forward-differentiation thorugh log_sigmoid *)
+  let log_sigmoid (u, du) =
+    let y = Tensor.log_sigmoid u in
+    let dy =
+      let f du = Tensor.(du * (f 1. - sigmoid u)) in
+      Option.map du ~f:(function
+        | Maths.Direct dx -> Maths.Direct (f dx)
+        | Maths.Lazy dx -> Maths.Direct (f (dx ())))
+    in
+    y, dy
 
   let one_step ~prms ~data ~state ~feedback t =
     let open Task in
     let open Maths in
     let batch_size = List.hd_exn (shape state.R.h) in
-    let stimulus = data.stimuli |> at_time t ~shape:[ batch_size; 2 ] |> const in
-    let reward_area = data.reward_areas |> at_time t ~shape:[ batch_size; 1 ] |> const in
-    let reward_fun u : t =
-      let ux = slice ~dim:1 ~start:(Some 0) ~end_:(Some 1) ~step:1 u in
-      let uy = slice ~dim:1 ~start:(Some 1) ~end_:(Some 2) ~step:1 u in
-      let angle = atan2 ux uy in
-      cos (angle - reward_area)
+    let stimulus = data.stimuli |> at_time t ~shape:[ batch_size; 2 ] in
+    let channel = data.channels |> at_time t ~shape:[ batch_size; 2 ] in
+    let in_boundary = data.active_in_boundaries |> at_time t ~shape:[ batch_size; 2 ] in
+    let out_boundary = data.active_out_boundaries |> at_time t ~shape:[ batch_size; 2 ] in
+    let label =
+      let z = Tensor.einsum ~equation:"mi,mi->m" [ stimulus; in_boundary ] ~path:None in
+      Tensor.(f 0.5 * (f 1. + sign z)) |> Tensor.reshape ~shape:[ batch_size; 1 ]
     in
-    let return = R.update ~prms ~feedback ~stimulus ~reward_fun state in
-    let feedback = concat ~dim:1 return.movement (actual_reward return.reward) in
-    return, feedback
+    let reward_fun output =
+      (* constrain movement to the channel *)
+      let movement =
+        einsum [ const channel, "mj"; const channel, "mi"; output, "mi" ] "mj"
+      in
+      (* category vote is given by movement *)
+      let logits =
+        einsum [ const out_boundary, "mi"; movement, "mi" ] "m"
+        |> reshape ~shape:[ -1; 1 ]
+      in
+      let logits_ = primal_detach logits in
+      let choices = Tensor.(f 0.5 * (f 1. + sign logits_)) |> to_int_tensor in
+      let labels = Tensor.detach label |> to_int_tensor in
+      let reward =
+        Tensor.(eq_tensor choices labels)
+        |> Tensor.to_dtype ~dtype:base.kind ~non_blocking:true ~copy:true
+        |> const
+      in
+      reward, (movement, logits)
+    in
+    let return = R.update ~prms ~feedback ~stimulus:(const stimulus) ~reward_fun state in
+    let feedback = return.reward in
+    return, label, feedback
 
   let loss_and_ggn ~(prms : P.M.t) data =
     let open Task in
@@ -117,24 +125,32 @@ module M = struct
         ~init:(state, None, f 0., f 0.)
         ~f:(fun (state, feedback, loss, ggn) t ->
           Stdlib.Gc.major ();
-          let return, feedback = one_step ~prms ~data ~state ~feedback t in
+          let return, label, feedback = one_step ~prms ~data ~state ~feedback t in
+          let _, logits = return.collateral_info in
           let loss =
             loss
-            - return.reward
-            + (f reg * sum_dim ~keepdim:true ~dim:(Some [ 1 ]) (sqr state.h))
+            + ((f 1. - const label) * logits)
+            - log_sigmoid logits
+            + (f reg * sum_dim ~keepdim:true ~dim:(Some [ 1 ]) (sqr return.output))
           in
-          let acc =
-            Tensor.mean (primal_detach (actual_reward return.reward))
-            |> Tensor.to_float0_exn
-          in
-          current_acc := acc;
+          let acc = Tensor.mean (primal_detach return.reward) |> Tensor.to_float0_exn in
+          (current_acc := Float.((0.1 * acc) + (0.9 * !current_acc)));
           let ggn =
             try
-              let z = tangent return.movement |> Option.value_exn |> const in
-              let ht = tangent return.state.h |> Option.value_exn |> const in
+              let logits_t = tangent logits |> Option.value_exn |> const in
+              let output_t = tangent return.output |> Option.value_exn |> const in
+              (* multiply  by the square root of the Hessian of the logp w.r.t. logits *)
+              let logits_t_precond =
+                let sqrt_hessian =
+                  let u = const (primal logits) in
+                  let emu = exp (neg u) in
+                  sqrt emu / (f 1. + exp (neg u))
+                in
+                logits_t * unsqueeze ~dim:0 sqrt_hessian
+              in
               ggn
-              + einsum [ z, "kij"; z, "lij" ] "kl"
-              + (f reg * einsum [ ht, "kij"; ht, "lij" ] "kl")
+              + einsum [ logits_t_precond, "kij"; logits_t_precond, "lij" ] "kl"
+              + (f Float.(2. * reg) * einsum [ output_t, "kij"; output_t, "lij" ] "kl")
             with
             | _ ->
               Stdio.print_endline "error in GGN!";
@@ -169,11 +185,8 @@ module M = struct
         ~init:(state, None, [], [], [])
         ~f:(fun (state, feedback, accs, baselines, acts) t ->
           Stdlib.Gc.major ();
-          let return, feedback = one_step ~prms ~data ~state ~feedback t in
-          let acc =
-            Tensor.mean (primal_detach (actual_reward return.reward))
-            |> Tensor.to_float0_exn
-          in
+          let return, _, feedback = one_step ~prms ~data ~state ~feedback t in
+          let acc = Tensor.mean (primal_detach return.reward) |> Tensor.to_float0_exn in
           let baseline = primal (reshape return.baseline ~shape:[ 1; batch_size ]) in
           let act =
             primal
@@ -197,8 +210,7 @@ end
 
 module T = Task.Make (struct
     let device = base.device
-    let n_ctxs = 2
-    let reward_area_min_sep = Float.(pi / 4.)
+    let n_ctxs = 4
   end)
 
 module O = Optimizer.SOFO (M)

@@ -5,13 +5,6 @@
  (preprocess
   (pps ppx_sexp_message ppx-forward-torch)))
 
- (executable
- (name analyse)
- (modules analyse)
- (libraries cmdargs bos lib)
- (preprocess
-  (pps ppx_sexp_message ppx-forward-torch)))
- 
 (executable
  (name savings)
  (modules savings)

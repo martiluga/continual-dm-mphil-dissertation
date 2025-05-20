@@ -7,7 +7,11 @@ open Typ
 module A = Owl.Dense.Matrix.Generic
 
 let in_dir = Cmdargs.in_dir "-d"
+
+(*info will be the default file saved for logging*)
 let file = "info"
+
+(*returns the tensor value but without tracking the gradients*)
 let primal_detach (x, _) = Tensor.detach x
 
 let _ =
@@ -63,13 +67,16 @@ module M = struct
 
   let times = List.range 0 t_max
 
+  (*slice tensor x at time t along dimension 0 and return it in the specified shape we want*)
   let at_time t ~shape x =
     x
     |> Tensor.slice ~dim:0 ~start:(Some t) ~end_:(Some Int.(t + 1)) ~step:1
     |> Tensor.reshape ~shape
 
+  (*ref is a special type of mutable cell that can hold and update a value*)
   let current_acc = ref 0.
 
+  (*used to convert any tensor to int32 format*)
   let to_int_tensor =
     Tensor.(to_dtype ~non_blocking:false ~copy:true ~dtype:Torch_core.Kind.(T i32))
 
@@ -87,12 +94,14 @@ module M = struct
   let one_step ~prms ~data ~state ~feedback t =
     let open Task in
     let open Maths in
+    (*extracts size of hidden state h*)
     let batch_size = List.hd_exn (shape state.R.h) in
     let stimulus = data.stimuli |> at_time t ~shape:[ batch_size; 2 ] in
     let channel = data.channels |> at_time t ~shape:[ batch_size; 2 ] in
     let in_boundary = data.active_in_boundaries |> at_time t ~shape:[ batch_size; 2 ] in
     let out_boundary = data.active_out_boundaries |> at_time t ~shape:[ batch_size; 2 ] in
     let label =
+      (*computes dot product between stimulus and in_boundary*)
       let z = Tensor.einsum ~equation:"mi,mi->m" [ stimulus; in_boundary ] ~path:None in
       Tensor.(f 0.5 * (f 1. + sign z)) |> Tensor.reshape ~shape:[ batch_size; 1 ]
     in
@@ -110,6 +119,7 @@ module M = struct
       let choices = Tensor.(f 0.5 * (f 1. + sign logits_)) |> to_int_tensor in
       let labels = Tensor.detach label |> to_int_tensor in
       let reward =
+        (*computes reward by comparing element-wise the choices and the labels*)
         Tensor.(eq_tensor choices labels)
         |> Tensor.to_dtype ~dtype:base.kind ~non_blocking:true ~copy:true
         |> const
@@ -117,6 +127,7 @@ module M = struct
       reward, (movement, logits)
     in
     (* update the state of the RNN (which includes running some reward-based plasticity on some of its own weights *)
+    (*feedback from previous timestep is fed into current update, and new feedback is returned*)
     let return = R.update ~prms ~feedback ~stimulus:(const stimulus) ~reward_fun state in
     let feedback = return.reward in
     return, label, feedback
@@ -124,6 +135,8 @@ module M = struct
   let loss_and_ggn ~(prms : P.M.t) data =
     let open Task in
     let open Maths in
+    (*function that retrieves the element at index 1 of the shape list*)
+    (*essentially it retrieves batch size*)
     let batch_size = List.nth_exn (Tensor.shape data.stimuli) 1 in
     let state = R.init_state ~batch_size prms.output_weights_init in
     let _, _, loss, ggn =
@@ -131,6 +144,7 @@ module M = struct
         times
         ~init:(state, None, f 0., f 0.)
         ~f:(fun (state, feedback, loss, ggn) t ->
+          (*step for automatic memory management to free unused memory*)
           Stdlib.Gc.major ();
           let return, label, feedback = one_step ~prms ~data ~state ~feedback t in
           let _, logits = return.collateral_info in
@@ -139,12 +153,18 @@ module M = struct
             loss
             + ((f 1. - const label) * logits)
             - log_sigmoid logits
+            (*L2 regularization term to penalize large outputs*)
             + (f reg * sum_dim ~keepdim:true ~dim:(Some [ 1 ]) (sqr return.output))
           in
+          (*computes mean value of reward and extracts single scalar float from tensor*)
           let acc = Tensor.mean (primal_detach return.reward) |> Tensor.to_float0_exn in
+          (*computing exponential moving average*)
           (current_acc := Float.((0.1 * acc) + (0.9 * !current_acc)));
           let ggn =
             try
+              (*take an option value (which might be Some x or None), and return the value x if it’s Some
+                Otherwise, raise an exception*)
+              (*tangent extracts the tangent of the value (derivative)*)
               let logits_t = tangent logits |> Option.value_exn |> const in
               let output_t = tangent return.output |> Option.value_exn |> const in
               (* multiply  by the square root of the Hessian of the logp w.r.t. logits *)

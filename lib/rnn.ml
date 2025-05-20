@@ -39,13 +39,17 @@ struct
   let ones_bs = Hashtbl.create ~size:2 (module Int)
 
   (* some shorthand functions *)
-
+  (* tensor filled w constant values of x of shape dims *)
   let constant x dims = Tensor.(f x * ones ~device:X.device ~kind:X.kind dims)
+
+  (* tensor with values sampled from a 0 mean Gaussian distribution w std sigma *)
   let gaussian ~sigma dims = Tensor.(f sigma * randn ~device:X.device ~kind:X.kind dims)
 
+  (* tensor with values sampled uniformly from a and b *)
   let uniform ~a ~b dims =
     Tensor.(f a + (f Float.(b - a) * rand ~device:X.device ~kind:X.kind dims))
 
+  (* checks if tensor was created before, else, creates a new one *)
   let ones_bs batch_size =
     match Hashtbl.find ones_bs batch_size with
     | Some o -> o
@@ -60,14 +64,16 @@ struct
     let open Maths in
     match m with
     | None -> u
+    (* extracts value stored inside Some and adds it to u *)
     | Some a -> u + (a *@ w)
 
   (* network dynamics evolve both an activity state and plastic readout weights *)
   type 'a state =
-    { h : 'a
-    ; output_weights : 'a
+    { h : 'a (* hidden activity or internal state *)
+    ; output_weights : 'a (* readout weights from hidden to output units *)
     }
 
+  (* creates plastic, per-batch instance output weights *)
   let init_state ~batch_size output_weights_init =
     let open Maths in
     let h = const (constant 0. [ batch_size; dim ]) in
@@ -93,6 +99,8 @@ struct
     let batch_size = List.hd_exn (Maths.shape state.h) in
     let ones_bs = ones_bs batch_size in
     (* update network activity *)
+    (* if you only do a single step of recurrence you might not be able to assimilate the new data *)
+    (* slower timescales over which outputs are decoded *)
     let h =
       List.fold steps ~init:state.h ~f:(fun h _ ->
         (f Float.(1. - dt_over_tau) * h)

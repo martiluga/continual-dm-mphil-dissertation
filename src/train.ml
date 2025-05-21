@@ -43,7 +43,6 @@ let config =
              to small damping = potentially unstable training *)
       ; (* everything below shouldn't change *)
         rank_one = false
-      ; sqrt = false
       ; momentum = None
       }
 
@@ -257,7 +256,7 @@ let optimise ~max_iter =
           T.sample ~ctxs:(ctxs, kind) ~t_max batch_size
         in
         (* take one optimisation step with SOFO; this returns an updated optimiser state *)
-        let loss, new_state = O.step ~config:(config k) ~state ~data () in
+        let loss, new_state = O.step ~config:(config k) ~state ~data ~args:() in
         (* display some useful info to monitor progress *)
         Convenience.print
           [%message (k : int) (loss : float) (!M.current_acc : float) (skipped : int)];
@@ -307,7 +306,7 @@ let optimise ~max_iter =
     | None -> R.init ()
   in
   (* initialise SOFO's state based on these initial parameters *)
-  let state = O.init prms in
+  let state = O.init ~config:(config 0) prms in
   (* actually start the optimization loop *)
   loop ~k:0 ~state ~prev_state:state ~skipped:0
 

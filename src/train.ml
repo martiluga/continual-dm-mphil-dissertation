@@ -6,6 +6,7 @@ open Lib
 open Typ
 module A = Owl.Dense.Matrix.Generic
 
+(* note: directory has to be created before code is ran ! *)
 let in_dir = Cmdargs.in_dir "-d"
 
 (*info will be the default file saved for logging*)
@@ -146,6 +147,7 @@ module M = struct
           (*step for automatic memory management to free unused memory*)
           Stdlib.Gc.major ();
           let return, label, feedback = one_step ~prms ~data ~state ~feedback t in
+          (* collateral info contained movement and logits *)
           let _, logits = return.collateral_info in
           let loss =
             (* add the current cross-entropy loss to the loss accumulator *)
@@ -175,6 +177,8 @@ module M = struct
                 in
                 logits_t * unsqueeze ~dim:0 sqrt_hessian
               in
+              (* because our loss contained a regularization term that relied on outputs, apart from logits, we will
+              add both dependencies; the hessian wr to outputs is just the identity matrix *)
               ggn
               + einsum [ logits_t_precond, "kij"; logits_t_precond, "lij" ] "kl"
               + (f Float.(2. * reg) * einsum [ output_t, "kij"; output_t, "lij" ] "kl")

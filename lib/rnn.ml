@@ -23,8 +23,10 @@ include struct
   [@@deriving prms]
 end
 
+(* equivalent to building a parameter structure where every 'a is replaced using the logic from Prms.P *)
 module P = Make (Prms.P)
 
+(* building model *)
 module Make (X : sig
     val dim : int
     val in_dim : int
@@ -36,6 +38,7 @@ module Make (X : sig
 struct
   open X
 
+  (* create hash table of initial hash size of 2 where keys are int values *)
   let ones_bs = Hashtbl.create ~size:2 (module Int)
 
   (* some shorthand functions *)
@@ -77,6 +80,7 @@ struct
   let init_state ~batch_size output_weights_init =
     let open Maths in
     let h = const (constant 0. [ batch_size; dim ]) in
+    (* repeating output_weights_init for every batch entry *)
     let output_weights =
       einsum [ ones_bs batch_size, "m"; output_weights_init, "ij" ] "mij"
     in

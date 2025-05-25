@@ -9,9 +9,14 @@ def parse_args():
     parser.add_argument("--sep", required=True, type=str, help="Type of separator used in the file")
     return parser.parse_args()
 
+def get_clean_df(input_file, sep):
+    df = pd.read_csv(input_file, header=None, sep=sep, engine="python")
+    # all files contain an extra final tab -- delete
+    df = df.iloc[:, :-1]
+    return df
 
 # main script function
 if __name__ == "__main__":
     args = parse_args()
-    df = pd.read_csv(args.input_file, header=None, sep=args.sep, engine="python")
+    df = get_clean_df(args.input_file, sep=args.sep)
     print (df.head)

@@ -11,6 +11,7 @@ let in_dir = Cmdargs.in_dir "-d"
 
 (*info will be the default file saved for logging*)
 let file = "info"
+let check_prints = "check_prints"
 
 (*returns the tensor value but without tracking the gradients*)
 let primal_detach (x, _) = Tensor.detach x
@@ -20,12 +21,24 @@ let _ =
   | None -> Bos.Cmd.(v "rm" % "-f" % in_dir file) |> Bos.OS.Cmd.run |> ignore
   | Some _ -> ()
 
-let batch_size = 256
-let dim = 64
-let t_max = 400
-let stickiness = 0.92
-let stay_at_least = 20
-let reg = 0.001
+(* add possibility to change these parameters at runtime *)
+let batch_size = Cmdargs.(get_int "-batch_size" |> default 256)
+let dim = Cmdargs.(get_int "-dim" |> default 64)
+let t_max = Cmdargs.(get_int "-t_max" |> default 400)
+let stickiness = Cmdargs.(get_float "-stickiness" |> default 0.92)
+let stay_at_least = Cmdargs.(get_int "-stay_at_least" |> default 20)
+let reg = Cmdargs.(get_float "-reg" |> default 0.001)
+let version_flag = Cmdargs.(get_string "-version" |> default "uncued")
+
+let version : Task.task_version =
+  match version_flag with
+  | "cued" -> Task.Cued
+  | "uncued" -> Task.Uncued
+  | _ ->
+    invalid_arg
+      (Printf.sprintf "Invalid -version `%s`; must be `cued` or `uncued`." version_flag)
+
+(* this variable will set the version of cued vs uncued *)
 let to_ba = Tensor.to_bigarray ~kind:base.ba_kind
 
 (* configuration of the SOFO optimizer *)
@@ -50,7 +63,7 @@ let config =
 (* instantiate the RNN module *)
 module R = Rnn.Make (struct
     let dim = dim
-    let in_dim = 2
+    let in_dim = 2 (* extended one dimension to include contextual cue *)
     let out_dim = 2
     let fb_dim = 1
     let device = base.device
@@ -243,12 +256,14 @@ end
 module T = Task.Make (struct
     let device = base.device
     let n_ctxs = 4
+    let version = version
   end)
 
 module O = Optimizer.SOFO (M)
 
 (* main meta-training loop *)
 let optimise ~max_iter =
+  (* generate task data for the whole batch *)
   let rec loop ~k ~skipped ~prev_state ~state =
     Stdlib.Gc.full_major ();
     let prev_state, state, skipped =
@@ -257,7 +272,7 @@ let optimise ~max_iter =
         let data =
           let kind = Task.Random in
           let ctxs = T.sample_ctxs ~kind ~stickiness ~stay_at_least ~t_max batch_size in
-          T.sample ~ctxs:(ctxs, kind) ~t_max batch_size
+          T.sample ~ctxs:(ctxs, kind) ~t_max ~version batch_size
         in
         (* take one optimisation step with SOFO; this returns an updated optimiser state *)
         let loss, new_state = O.step ~config:(config k) ~state ~data ~args:() in
@@ -287,7 +302,7 @@ let optimise ~max_iter =
           let data =
             let kind = Task.Coherent in
             let ctxs = T.sample_ctxs ~kind ~stickiness ~stay_at_least ~t_max batch_size in
-            T.sample ~ctxs:(ctxs, kind) ~t_max batch_size
+            T.sample ~ctxs:(ctxs, kind) ~t_max ~version batch_size
           in
           Owl.Dense.Matrix.Generic.save_txt ~out:(in_dir "ctxs") (fst data.ctxs);
           let prms = M.P.map prms ~f:Maths.const in

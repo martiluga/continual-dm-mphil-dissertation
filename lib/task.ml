@@ -7,6 +7,10 @@ type ctxs_kind =
   | Coherent
   | Random
 
+type task_version =
+  | Cued
+  | Uncued
+
 (*defining type and variable names of our input data*)
 type data =
   { stimuli : Tensor.t
@@ -24,6 +28,7 @@ type data =
 module Make (X : sig
     val device : Device.t
     val n_ctxs : int
+    val version : task_version
   end) =
 struct
   open X
@@ -101,16 +106,24 @@ struct
     ctxs
 
   (*function that generates a full data sample for a batch*)
-  let sample ~ctxs ~t_max batch_size =
+  let sample ~ctxs ~t_max ~version batch_size =
     let ctxs, ctxs_kind = ctxs in
+    (* discover version of the task *)
+    let cued =
+      match version with
+      | Cued -> true
+      | _ -> false
+    in
     (*generate synthetic data - creates two t_max × batch_size × 2 arrays of random unit vectors*)
     let stimuli = random_on_circle [ t_max; batch_size ] in
+    (* if task version is cued then add an extra dimension that incorporates context *)
     let channels = random_on_circle [ t_max; batch_size ] in
     let in_boundaries = random_on_circle [ batch_size; n_ctxs ] in
     let out_boundaries = random_on_circle [ batch_size; n_ctxs ] in
     (*active boundaries are initially filled w 0s*)
     let active_in_boundaries = Arr.zeros [| t_max; batch_size; 2 |] in
     let active_out_boundaries = Arr.zeros [| t_max; batch_size; 2 |] in
+    let active_stimuli = Arr.zeros [| t_max; batch_size; 3 |] in
     (*set active boundaries*)
     for t = 0 to t_max - 1 do
       for i = 0 to batch_size - 1 do
@@ -123,7 +136,7 @@ struct
         (*get context generated for that specific batch sample and timestep*)
         let ctx = Owl.Dense.Matrix.Generic.get ctxs t ii in
         (*look up that sample’s active input/output boundaries for the given context*)
-        (*make sure each cotnext has its own randomly generated input and output boundary*)
+        (*make sure each context has its own randomly generated input and output boundary*)
         let in_boundary = Mat.get_slice [ [ i ]; [ ctx ] ] in_boundaries in
         let out_boundary = Mat.get_slice [ [ i ]; [ ctx ] ] out_boundaries in
         (*copy that boundary into the active boundary matrix, for time t and sample i*)

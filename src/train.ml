@@ -31,7 +31,7 @@ let to_ba = Tensor.to_bigarray ~kind:base.ba_kind
 
 (* configuration of the SOFO optimizer *)
 let config =
-  let eta0 = Cmdargs.(get_float "-lr" |> default 0.0001) in
+  let eta0 = lr_sofo in
   fun k (* current iteration *) ->
     Optimizer.Config.SOFO.
       { base

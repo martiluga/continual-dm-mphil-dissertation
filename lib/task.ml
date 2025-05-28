@@ -123,7 +123,7 @@ struct
     (*active boundaries are initially filled w 0s*)
     let active_in_boundaries = Arr.zeros [| t_max; batch_size; 2 |] in
     let active_out_boundaries = Arr.zeros [| t_max; batch_size; 2 |] in
-    let active_stimuli = Arr.zeros [| t_max; batch_size; 3 |] in
+    let cued_stimuli = Arr.zeros [| t_max; batch_size; 3 |] in
     (*set active boundaries*)
     for t = 0 to t_max - 1 do
       for i = 0 to batch_size - 1 do
@@ -139,12 +139,24 @@ struct
         (*make sure each context has its own randomly generated input and output boundary*)
         let in_boundary = Mat.get_slice [ [ i ]; [ ctx ] ] in_boundaries in
         let out_boundary = Mat.get_slice [ [ i ]; [ ctx ] ] out_boundaries in
-        (*copy that boundary into the active boundary matrix, for time t and sample i*)
+        (*works ! TODO: Make this into a cleaner function *)
+        let open Owl.Dense.Ndarray.Generic in
+        let x = get stimuli [| t; i; 0 |] in
+        set cued_stimuli [| t; i; 0 |] x;
+        let y = get stimuli [| t; i; 1 |] in
+        set cued_stimuli [| t; i; 1 |] y;
+        (* only if cued set to ctxs, else set to 0*)
+        let ctx_val = if cued then Float.of_int ctx else 0.0 in
+        set cued_stimuli [| t; i; 2 |] ctx_val;
+        (* printing *)
+        (*let cued_stimulus = Mat.get_slice [ [ t ]; [ i ] ] cued_stimuli in
+        Mat.print cued_stimulus;*)
         Mat.(set_slice [ [ t ]; [ i ] ] active_in_boundaries in_boundary);
         Mat.(set_slice [ [ t ]; [ i ] ] active_out_boundaries out_boundary)
       done
     done;
-    { stimuli = Tensor.of_bigarray ~device stimuli
+    (*TODO: Change this part so it retrieves cued_stimuli*)
+    { stimuli = Tensor.of_bigarray ~device cued_stimuli
     ; channels = Tensor.of_bigarray ~device channels
     ; in_boundaries = Tensor.of_bigarray ~device in_boundaries
     ; out_boundaries = Tensor.of_bigarray ~device out_boundaries

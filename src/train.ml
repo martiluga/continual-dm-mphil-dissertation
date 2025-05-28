@@ -28,9 +28,11 @@ let t_max = Cmdargs.(get_int "-t_max" |> default 400)
 let stickiness = Cmdargs.(get_float "-stickiness" |> default 0.92)
 let stay_at_least = Cmdargs.(get_int "-stay_at_least" |> default 20)
 let reg = Cmdargs.(get_float "-reg" |> default 0.001)
+
+(* this variable will set the version of cued vs uncued *)
 let version_flag = Cmdargs.(get_string "-version" |> default "uncued")
 
-let version : Task.task_version =
+let version =
   match version_flag with
   | "cued" -> Task.Cued
   | "uncued" -> Task.Uncued
@@ -38,7 +40,6 @@ let version : Task.task_version =
     invalid_arg
       (Printf.sprintf "Invalid -version `%s`; must be `cued` or `uncued`." version_flag)
 
-(* this variable will set the version of cued vs uncued *)
 let to_ba = Tensor.to_bigarray ~kind:base.ba_kind
 
 (* configuration of the SOFO optimizer *)
@@ -63,7 +64,7 @@ let config =
 (* instantiate the RNN module *)
 module R = Rnn.Make (struct
     let dim = dim
-    let in_dim = 2 (* extended one dimension to include contextual cue *)
+    let in_dim = 3 (* extended one dimension to include contextual cue *)
     let out_dim = 2
     let fb_dim = 1
     let device = base.device
@@ -109,13 +110,19 @@ module M = struct
     let open Maths in
     (*extracts size of hidden state h*)
     let batch_size = List.hd_exn (shape state.R.h) in
-    let stimulus = data.stimuli |> at_time t ~shape:[ batch_size; 2 ] in
+    let stimulus = data.stimuli |> at_time t ~shape:[ batch_size; 3 ] in
     let channel = data.channels |> at_time t ~shape:[ batch_size; 2 ] in
     let in_boundary = data.active_in_boundaries |> at_time t ~shape:[ batch_size; 2 ] in
     let out_boundary = data.active_out_boundaries |> at_time t ~shape:[ batch_size; 2 ] in
     let label =
       (*computes dot product between stimulus and in_boundary*)
-      let z = Tensor.einsum ~equation:"mi,mi->m" [ stimulus; in_boundary ] ~path:None in
+      (*ommiting last element of last dimension for labels*)
+      let z =
+        Tensor.einsum
+          ~equation:"mi,mi->m"
+          [ stimulus |> Tensor.narrow ~dim:1 ~start:0 ~length:2; in_boundary ]
+          ~path:None
+      in
       Tensor.(f 0.5 * (f 1. + sign z)) |> Tensor.reshape ~shape:[ batch_size; 1 ]
     in
     let reward_fun output =
@@ -255,7 +262,7 @@ end
 
 module T = Task.Make (struct
     let device = base.device
-    let n_ctxs = 4
+    let n_ctxs = 2
     let version = version
   end)
 
@@ -328,6 +335,32 @@ let optimise ~max_iter =
   let state = O.init ~config:(config 0) prms in
   (* actually start the optimization loop *)
   loop ~k:0 ~state ~prev_state:state ~skipped:0
+
+(* example to print*)
+let print_example () =
+  let at_time t ~shape x =
+    x
+    |> Tensor.slice ~dim:0 ~start:(Some t) ~end_:(Some Int.(t + 1)) ~step:1
+    |> Tensor.reshape ~shape
+  in
+  let data =
+    let kind = Task.Random in
+    let ctxs = T.sample_ctxs ~kind ~stickiness ~stay_at_least ~t_max batch_size in
+    T.sample ~ctxs:(ctxs, kind) ~t_max ~version batch_size
+  in
+  let stim = data.stimuli |> at_time 0 ~shape:[ batch_size; 3 ] in
+  let arr = to_ba stim in
+  (* checking the stimuli prints *)
+  let _ = Mat.(save_txt ~out:(in_dir check_prints) arr) in
+  let cued =
+    match version with
+    | Cued -> true
+    | Uncued -> false
+  in
+  Convenience.print [%message (version_flag : string) (cued : bool)];
+  arr
+
+let _ = print_example ()
 
 (* let's optimise! *)
 let _ = optimise ~max_iter:1000

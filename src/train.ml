@@ -356,4 +356,4 @@ let print_example () =
 let _ = print_example ()
 
 (* let's optimise! *)
-let _ = optimise ~max_iter:20
+let _ = optimise ~max_iter

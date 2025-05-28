@@ -19,6 +19,7 @@ module T = struct
   let out_dim = Cmdargs.(get_int "-out_dim" |> default 2)
   let fb_dim = Cmdargs.(get_int "-fb_dim" |> default 1)
   let lr_sofo = Cmdargs.(get_float "-lr_sofo" |> default 0.0001)
+  let max_iter = Cmdargs.(get_int "-max_iter" |> default 1000)
 end
 
 include T

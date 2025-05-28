@@ -60,6 +60,8 @@ def parse_duneproj_args():
     parser.add_argument("--n_ctxs", required=False, type=int, help="Number of contexts trained on.")
     parser.add_argument("--seed", required=False, type=int, help="Seed used for initialization of random modules.")
     parser.add_argument("--version", required=False, type=str, help="Should be `cued` or `uncued` version of the task.")
+    parser.add_argument("--lr_sofo", required=False, type=float, help="This will be the value of the learning rate for the SOFO configuration.")
+    parser.add_argument("--max_iter", required=False, type=int, help="Maximum number of training iterations.")
     return parser.parse_args()
 
 # function that creates a new folder and deletes if it existed

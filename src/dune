@@ -1,10 +1,9 @@
 (executable
  (name train)
- (modules train)
+ (modules train args)
  (libraries cmdargs bos lib)
  (preprocess
   (pps ppx_sexp_message ppx-forward-torch)))
-
 
 (env
  (dev

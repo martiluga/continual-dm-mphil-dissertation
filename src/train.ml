@@ -4,14 +4,12 @@ open Forward_torch
 open Sofo
 open Lib
 open Typ
+open Args
 module A = Owl.Dense.Matrix.Generic
 
+(* TODO: Make this all cleaner so all input arguments are in the same place *)
 (* note: directory has to be created before code is ran ! *)
 let in_dir = Cmdargs.in_dir "-d"
-
-(*info will be the default file saved for logging*)
-let file = "info"
-let check_prints = "check_prints"
 
 (*returns the tensor value but without tracking the gradients*)
 let primal_detach (x, _) = Tensor.detach x
@@ -20,19 +18,6 @@ let _ =
   match Cmdargs.get_string "-reuse" with
   | None -> Bos.Cmd.(v "rm" % "-f" % in_dir file) |> Bos.OS.Cmd.run |> ignore
   | Some _ -> ()
-
-(* add possibility to change these parameters at runtime *)
-let batch_size = Cmdargs.(get_int "-batch_size" |> default 256)
-let dim = Cmdargs.(get_int "-dim" |> default 64)
-let t_max = Cmdargs.(get_int "-t_max" |> default 400)
-let stickiness = Cmdargs.(get_float "-stickiness" |> default 0.92)
-let stay_at_least = Cmdargs.(get_int "-stay_at_least" |> default 20)
-let reg = Cmdargs.(get_float "-reg" |> default 0.001)
-let n_ctxs = Cmdargs.(get_int "-n_ctxs" |> default 2)
-let seed = Cmdargs.(get_int "-seed" |> default 42)
-
-(* this variable will set the version of cued vs uncued *)
-let version_flag = Cmdargs.(get_string "-version" |> default "uncued")
 
 let version =
   match version_flag with
@@ -66,9 +51,9 @@ let config =
 (* instantiate the RNN module *)
 module R = Rnn.Make (struct
     let dim = dim
-    let in_dim = 3 (* extended one dimension to include contextual cue *)
-    let out_dim = 2
-    let fb_dim = 1
+    let in_dim = in_dim (* extended one dimension to include contextual cue *)
+    let out_dim = out_dim
+    let fb_dim = fb_dim
     let device = base.device
     let kind = base.kind
     let seed = seed
@@ -371,4 +356,4 @@ let print_example () =
 let _ = print_example ()
 
 (* let's optimise! *)
-let _ = optimise ~max_iter:10
+let _ = optimise ~max_iter:20

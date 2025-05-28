@@ -58,6 +58,7 @@ def parse_duneproj_args():
     parser.add_argument("--stay_at_least", required=False, type=int, help="Minimum number of timesteps to keep a context.")
     parser.add_argument("--reg", required=False, type=float, help="Regularization term; should be between 0 and 1.")
     parser.add_argument("--n_ctxs", required=False, type=int, help="Number of contexts trained on.")
+    parser.add_argument("--seed", required=False, type=int, help="Seed used for initialization of random modules.")
     parser.add_argument("--version", required=False, type=str, help="Should be `cued` or `uncued` version of the task.")
     return parser.parse_args()
 

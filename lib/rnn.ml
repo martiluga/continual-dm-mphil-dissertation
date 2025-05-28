@@ -34,9 +34,14 @@ module Make (X : sig
     val fb_dim : int
     val device : Torch.Device.t
     val kind : Torch_core.Kind.packed
+    val seed : int
   end) =
 struct
   open X
+
+  let () =
+    Random.init seed;
+    Torch_core.Wrapper.manual_seed seed
 
   (* create hash table of initial hash size of 2 where keys are int values *)
   let ones_bs = Hashtbl.create ~size:2 (module Int)

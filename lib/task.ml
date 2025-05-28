@@ -23,15 +23,25 @@ type data =
   ; ctxs : (int, Bigarray.int_elt) Owl_dense_matrix.Generic.t * ctxs_kind
   }
 
+let seed_everything seed =
+  Random.init seed;
+  Torch_core.Wrapper.manual_seed seed;
+  Owl_stats_prng.sfmt_seed seed;
+  Owl_stats_prng.ziggurat_init ()
+
 (*this is just a functor module that defines the device and number of contexts*)
 (*open enables us to use device and n_ctxs directly without having to access X*)
 module Make (X : sig
     val device : Device.t
     val n_ctxs : int
     val version : task_version
+    val seed : int
   end) =
 struct
   open X
+
+  (* set a seed to compare runs *)
+  let () = seed_everything seed
 
   (*function that tries to avoid sampling a context x*)
   (*chooses y recursively and randomly until a value different from x is picked*)

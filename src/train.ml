@@ -28,6 +28,8 @@ let t_max = Cmdargs.(get_int "-t_max" |> default 400)
 let stickiness = Cmdargs.(get_float "-stickiness" |> default 0.92)
 let stay_at_least = Cmdargs.(get_int "-stay_at_least" |> default 20)
 let reg = Cmdargs.(get_float "-reg" |> default 0.001)
+let n_ctxs = Cmdargs.(get_int "-n_ctxs" |> default 2)
+let seed = Cmdargs.(get_int "-seed" |> default 42)
 
 (* this variable will set the version of cued vs uncued *)
 let version_flag = Cmdargs.(get_string "-version" |> default "uncued")
@@ -69,6 +71,7 @@ module R = Rnn.Make (struct
     let fb_dim = 1
     let device = base.device
     let kind = base.kind
+    let seed = seed
   end)
 
 (* SOFO wrapper *)
@@ -262,8 +265,9 @@ end
 
 module T = Task.Make (struct
     let device = base.device
-    let n_ctxs = 2
+    let n_ctxs = n_ctxs
     let version = version
+    let seed = seed
   end)
 
 module O = Optimizer.SOFO (M)
@@ -338,6 +342,10 @@ let optimise ~max_iter =
 
 (* example to print*)
 let print_example () =
+  let () =
+    Random.init seed;
+    Torch_core.Wrapper.manual_seed seed
+  in
   let at_time t ~shape x =
     x
     |> Tensor.slice ~dim:0 ~start:(Some t) ~end_:(Some Int.(t + 1)) ~step:1
@@ -363,4 +371,4 @@ let print_example () =
 let _ = print_example ()
 
 (* let's optimise! *)
-let _ = optimise ~max_iter:1000
+let _ = optimise ~max_iter:10

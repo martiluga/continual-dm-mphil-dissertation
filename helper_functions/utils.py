@@ -34,7 +34,7 @@ def build_dune_args_cmd(args: Union[Namespace, dict]):
     return add_args
 
 # run the specified dune project
-def run_dune_project(args: Union[Namespace, dict], project='src/train.exe'):
+def run_dune_project(args: Union[Namespace, dict], run=None, project='src/train.exe'):
     project_dir = get_parent_dir()
     try:
         subprocess.run(['dune', 'build'], check=True, cwd=project_dir)
@@ -42,7 +42,21 @@ def run_dune_project(args: Union[Namespace, dict], project='src/train.exe'):
         add_args = build_dune_args_cmd(args)
         dune_cmd.extend(add_args)
         print('dune cmd:', dune_cmd)
-        subprocess.run(dune_cmd, check=True, cwd=project_dir, capture_output=True, text=True)
+        with subprocess.Popen(dune_cmd,
+            cwd=project_dir,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            bufsize=1,
+            universal_newlines=True
+        ) as proc:
+            for line in proc.stdout:
+                # print to command window
+                print(line, end='')
+                if run is not None:
+                    run.log({"ocaml_output": line.strip()})
+                    wandb_log_metrics(run, line)
+            proc.wait()
     except subprocess.CalledProcessError as e:
         print(f"Command failed: {e}")
 
@@ -51,17 +65,17 @@ def parse_duneproj_args():
     # TODO: Add checks for these arguments later
     parser = argparse.ArgumentParser(description="Parse command arguments")
     parser.add_argument("--d", required=True, type=str, help="Path to results folder -- should be`_results` followed by name.")
-    parser.add_argument("--batch_size", required=False, type=int, help="Batch size -- defaults to 256 otherwise.")
-    parser.add_argument("--dim", required=False, type=int, help="Number of hidden dimensions.")
-    parser.add_argument("--t_max", required=False, type=int, help="Maximum timestep.")
-    parser.add_argument("--stickiness", required=False, type=float, help="Stickiness of each context -- should be between 0 and 1.")
-    parser.add_argument("--stay_at_least", required=False, type=int, help="Minimum number of timesteps to keep a context.")
-    parser.add_argument("--reg", required=False, type=float, help="Regularization term; should be between 0 and 1.")
-    parser.add_argument("--n_ctxs", required=False, type=int, help="Number of contexts trained on.")
-    parser.add_argument("--seed", required=False, type=int, help="Seed used for initialization of random modules.")
-    parser.add_argument("--version", required=False, type=str, help="Should be `cued` or `uncued` version of the task.")
-    parser.add_argument("--lr_sofo", required=False, type=float, help="This will be the value of the learning rate for the SOFO configuration.")
-    parser.add_argument("--max_iter", required=False, type=int, help="Maximum number of training iterations.")
+    parser.add_argument("--batch_size", default=256, required=False, type=int, help="Batch size -- defaults to 256 otherwise.")
+    parser.add_argument("--dim", default=64, required=False, type=int, help="Number of hidden dimensions.")
+    parser.add_argument("--t_max", default=400, required=False, type=int, help="Maximum timestep.")
+    parser.add_argument("--stickiness", default=0.92, required=False, type=float, help="Stickiness of each context -- should be between 0 and 1.")
+    parser.add_argument("--stay_at_least", default=20, required=False, type=int, help="Minimum number of timesteps to keep a context.")
+    parser.add_argument("--reg", default=0.001, required=False, type=float, help="Regularization term; should be between 0 and 1.")
+    parser.add_argument("--n_ctxs", default=2, required=False, type=int, help="Number of contexts trained on.")
+    parser.add_argument("--seed", default=42, required=False, type=int, help="Seed used for initialization of random modules.")
+    parser.add_argument("--version", default='uncued', required=False, type=str, help="Should be `cued` or `uncued` version of the task.")
+    parser.add_argument("--lr_sofo", default = 0.0001, required=False, type=float, help="This will be the value of the learning rate for the SOFO configuration.")
+    parser.add_argument("--max_iter", default = 1000, required=False, type=int, help="Maximum number of training iterations.")
     return parser.parse_args()
 
 # function that creates a new folder and deletes if it existed
@@ -91,17 +105,35 @@ def use_wandb(args, folder_path):
     )
     return run
 
-# TODO: dynamically load metrics to wandb - not configured yet
-def wandb_log_metrics(run, results_folder):
-    metrics_path = os.path.join(results_folder, "info")
-    with open(metrics_path) as f:
-        for line in f:
-            k, loss, acc, skipped = line.strip().split()
+# remove unwanted things for printing
+def clean_line(line):
+    line = line.replace('(', '').replace(')', '').strip().split()
+    return line
+
+# dynamically load metrics to wandb - not configured yet
+def wandb_log_metrics(run, line):
+    run.define_metric("*", step_metric="k")
+    try:
+        if 'loss' in line:
+            new_line = clean_line(line)
+            k, loss, acc = [new_line[1], new_line[3], new_line[5]]
             run.log({
+                "k": int(k),
                 "loss": float(loss),
                 "acc": float(acc),
+            })
+        if 'skipped' in line:
+            new_line = clean_line(line)
+            skipped = new_line[1]
+            run.log({
                 "skipped": int(skipped)
-            }, step=int(k))
+            })
+        return True
+    except (ValueError, IndexError):
+        print('Error happened in wandb_log_metrics.')
+        # If line doesn't contain metrics, log it as output
+        run.log({"ocaml_output": line.strip()})
+    return False
 
 # artifacts are loaded after the entire process is ran
 # TODO: make these load dynamically too
@@ -124,5 +156,9 @@ if __name__ == "__main__":
     
     # log run into wandb
     run = use_wandb(dune_args, folder_path)
-    run_dune_project(dune_args)
-    wandb_log_artifacts(run, folder_path)
+    try:
+        run_dune_project(dune_args, run=run)
+    except KeyboardInterrupt:
+        print("Run interrupted by user (Ctrl+C).")
+    finally:
+        wandb_log_artifacts(run, folder_path)

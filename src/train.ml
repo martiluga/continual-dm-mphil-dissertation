@@ -312,7 +312,9 @@ let optimise ~max_iter =
         Convenience.print [%message "skip"];
         prev_state, state, skipped + 1
     in
-    if k < max_iter then loop ~k:(k + 1) ~skipped ~prev_state ~state
+    if k < max_iter
+    then loop ~k:(k + 1) ~skipped ~prev_state ~state
+    else M.P.value (O.params state)
   in
   (* initialise the parameters, optionally reusing a checkpoint *)
   let prms =
@@ -356,4 +358,6 @@ let print_example () =
 let _ = print_example ()
 
 (* let's optimise! *)
-let _ = optimise ~max_iter
+let _ =
+  let trained_params = optimise ~max_iter in
+  M.P.T.save ~kind:base.ba_kind trained_params ~out:(in_dir "trained_params.bin")

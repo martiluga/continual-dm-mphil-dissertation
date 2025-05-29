@@ -25,9 +25,8 @@ type data =
 
 let seed_everything seed =
   Random.init seed;
-  Torch_core.Wrapper.manual_seed seed;
-  Owl_stats_prng.sfmt_seed seed;
-  Owl_stats_prng.ziggurat_init ()
+  Torch_core.Wrapper.manual_seed (Random.int 1_000_000);
+  Owl_stats_prng.init (Random.int 1_000_000)
 
 (*this is just a functor module that defines the device and number of contexts*)
 (*open enables us to use device and n_ctxs directly without having to access X*)

@@ -13,7 +13,7 @@ from typing import Union
 from argparse import Namespace
 import json
 import wandb
-
+from metrics import *
 
 # defining functions
 def get_parent_dir():
@@ -127,7 +127,7 @@ def wandb_log_metrics(run, line):
             skipped = new_line[1]
             run.log({
                 "skipped": int(skipped)
-            })
+            })        
         return True
     except (ValueError, IndexError):
         print('Error happened in wandb_log_metrics.')
@@ -136,7 +136,6 @@ def wandb_log_metrics(run, line):
     return False
 
 # artifacts are loaded after the entire process is ran
-# TODO: make these load dynamically too
 def wandb_log_artifacts(run, results_folder):
     art = wandb.Artifact(
         name=os.path.basename(results_folder),
@@ -145,7 +144,12 @@ def wandb_log_artifacts(run, results_folder):
     )
     art.add_dir(results_folder)
     run.log_artifact(art)
-    run.finish()
+
+# save final summary metrics
+def wandb_log_summary_metrics(run, metrics: dict):
+        for key, val in metrics.items():
+            run.summary[key] = val
+            #run.define_metric("", step_metric="last")
 
 # main script function
 if __name__ == "__main__":
@@ -161,4 +165,10 @@ if __name__ == "__main__":
     except KeyboardInterrupt:
         print("Run interrupted by user (Ctrl+C).")
     finally:
+        # save data
         wandb_log_artifacts(run, folder_path)
+        # save CL metrics
+        metrics_dict = get_metrics_dict()
+        wandb_log_summary_metrics(run, metrics_dict)
+        # finish run
+        run.finish()

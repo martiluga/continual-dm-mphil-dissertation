@@ -34,7 +34,7 @@ def build_dune_args_cmd(args: Union[Namespace, dict]):
     return add_args
 
 # run the specified dune project
-def run_dune_project(args: Union[Namespace, dict], run=None, project='src/train.exe'):
+def run_dune_project(args: Union[Namespace, dict], results_path: str, run=None, project='src/train.exe'):
     project_dir = get_parent_dir()
     try:
         subprocess.run(['dune', 'build'], check=True, cwd=project_dir)
@@ -53,9 +53,11 @@ def run_dune_project(args: Union[Namespace, dict], run=None, project='src/train.
             for line in proc.stdout:
                 # print to command window
                 print(line, end='')
+                # every time a new loss is computed, complementary files are saved
                 if run is not None:
                     run.log({"ocaml_output": line.strip()})
-                    wandb_log_metrics(run, line)
+                    wandb_log_train_metrics(run, line)
+                    wandb_log_custom_metrics(run, results_path)
             proc.wait()
     except subprocess.CalledProcessError as e:
         print(f"Command failed: {e}")
@@ -103,6 +105,7 @@ def use_wandb(args, folder_path):
         name=os.path.basename(folder_path),
         dir=folder_path
     )
+    run.define_metric('*', step_metric='k')
     return run
 
 # remove unwanted things for printing
@@ -111,8 +114,7 @@ def clean_line(line):
     return line
 
 # dynamically load metrics to wandb - not configured yet
-def wandb_log_metrics(run, line):
-    run.define_metric("*", step_metric="k")
+def wandb_log_train_metrics(run, line):
     try:
         if 'loss' in line:
             new_line = clean_line(line)
@@ -145,11 +147,12 @@ def wandb_log_artifacts(run, results_folder):
     art.add_dir(results_folder)
     run.log_artifact(art)
 
-# save final summary metrics
-def wandb_log_summary_metrics(run, metrics: dict):
-        for key, val in metrics.items():
-            run.summary[key] = val
-            #run.define_metric("", step_metric="last")
+# get custom metrics from folder
+def wandb_log_custom_metrics(run, results_path: str):
+        metrics_dict = get_metrics_dict(results_path)
+        # if metrics dictionary is not empty
+        if metrics_dict:
+            run.log(metrics_dict)
 
 # main script function
 if __name__ == "__main__":
@@ -161,14 +164,11 @@ if __name__ == "__main__":
     # log run into wandb
     run = use_wandb(dune_args, folder_path)
     try:
-        run_dune_project(dune_args, run=run)
+        run_dune_project(dune_args, run=run, results_path=folder_path)
     except KeyboardInterrupt:
         print("Run interrupted by user (Ctrl+C).")
     finally:
         # save data
         wandb_log_artifacts(run, folder_path)
-        # save CL metrics
-        metrics_dict = get_metrics_dict()
-        wandb_log_summary_metrics(run, metrics_dict)
         # finish run
         run.finish()

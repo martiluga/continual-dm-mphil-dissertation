@@ -3,7 +3,8 @@
 def return_1():
     return 1
 
-def get_metrics_dict():
+# from a results folder, get metrics from relevant files
+def get_metrics_dict(results_folder: str):
     dict = {}
-    dict['hey'] = return_1()
+    dict['hey'] = 1
     return dict

@@ -332,7 +332,7 @@ let () =
          | None ->
            Stdio.print_endline "No state to save.";
            Stdlib.exit 1));
-  Caml.at_exit (fun () ->
+  Stdlib.at_exit (fun () ->
     (* exit params if training is stopped bc of sth else *)
     match !latest_state with
     | Some state ->

@@ -13,7 +13,7 @@ from typing import Union
 from argparse import Namespace
 import json
 import wandb
-from metrics import *
+from custom_metrics import get_metrics_dict
 
 # defining functions
 def get_parent_dir():

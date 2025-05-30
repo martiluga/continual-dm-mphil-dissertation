@@ -1,10 +1,9 @@
 open Base
 
 let file = "info" (*info will be the default file saved for logging*)
-let check_prints = "check_prints" (* check prints will save temporary information *)
 let batch_size = Cmdargs.(get_int "-batch_size" |> default 256)
 let dim = Cmdargs.(get_int "-dim" |> default 64)
-let t_max = Cmdargs.(get_int "-t_max" |> default 300)
+let t_max = Cmdargs.(get_int "-t_max" |> default 400)
 let stickiness = Cmdargs.(get_float "-stickiness" |> default 0.92)
 let stay_at_least = Cmdargs.(get_int "-stay_at_least" |> default 20)
 let reg = Cmdargs.(get_float "-reg" |> default 0.001)

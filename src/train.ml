@@ -6,6 +6,7 @@ open Lib
 open Typ
 open Args
 module A = Owl.Dense.Matrix.Generic
+module Sys = Stdlib.Sys
 
 (* TODO: Make this all cleaner so all input arguments are in the same place *)
 (* note: directory has to be created before code is ran ! *)
@@ -49,9 +50,14 @@ module R = Rnn.Vanilla.Make (struct
     let seed = seed
   end)
 
-module C = Task.Context_transitions.Savings
+module C = Task.Context_transitions.Unstructured
 
-let ctx_params = () (* C.{ n_ctxs; stickiness; stay_at_least } *)
+(* for savings task *)
+(*let ctx_params = ()*)
+
+(* for unstructured task *)
+(* C.{ n_ctxs; stickiness; stay_at_least } *)
+let ctx_params = C.{ n_ctxs; stickiness; stay_at_least }
 
 (* SOFO wrapper *)
 module M = struct
@@ -237,6 +243,8 @@ module M = struct
     accs, baselines, acts
 end
 
+let latest_state = ref None
+
 module O = Optimizer.SOFO (M)
 
 (* main meta-training loop *)
@@ -254,6 +262,7 @@ let optimise ~max_iter =
         in
         (* take one optimisation step with SOFO; this returns an updated optimiser state *)
         let loss, new_state = O.step ~config:(config k) ~state ~data ~args:() in
+        latest_state := Some new_state;
         (* display some useful info to monitor progress *)
         Convenience.print
           [%message (k : int) (loss : float) (!M.current_acc : float) (skipped : int)];
@@ -290,9 +299,8 @@ let optimise ~max_iter =
         state, new_state, skipped
       with
       | _e ->
-        Convenience.print [%message "skip"];
-        raise _e
-      (*         prev_state, state, skipped + 1 *)
+        Convenience.print [%message "skip:" (_e : exn)];
+        prev_state, state, skipped + 1 (* make sure we return to previous state *)
     in
     if k < max_iter
     then loop ~k:(k + 1) ~skipped ~prev_state ~state
@@ -309,7 +317,27 @@ let optimise ~max_iter =
   (* actually start the optimization loop *)
   loop ~k:0 ~state ~prev_state:state ~skipped:0
 
-(* let's optimise! *)
-let _ =
+let () =
+  Sys.set_signal
+    (* save params when exitting w Ctrl+C *)
+    Sys.sigint
+    (Sys.Signal_handle
+       (fun _ ->
+         Stdio.print_endline "\nTraining interrupted! Saving last known parameters...";
+         match !latest_state with
+         | Some state ->
+           let prms = M.P.value (O.params state) in
+           M.P.T.save ~kind:base.ba_kind prms ~out:(in_dir "interrupted_params.bin");
+           Stdlib.exit 1
+         | None ->
+           Stdio.print_endline "No state to save.";
+           Stdlib.exit 1));
+  Caml.at_exit (fun () ->
+    (* exit params if training is stopped bc of sth else *)
+    match !latest_state with
+    | Some state ->
+      let prms = M.P.value (O.params state) in
+      M.P.T.save ~kind:base.ba_kind prms ~out:(in_dir "exit_params.bin")
+    | None -> ());
   let trained_params = optimise ~max_iter in
   M.P.T.save ~kind:base.ba_kind trained_params ~out:(in_dir "trained_params.bin")

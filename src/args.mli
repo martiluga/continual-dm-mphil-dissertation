@@ -13,3 +13,4 @@ val seed : int
 val version_flag : string
 val lr_sofo : float
 val max_iter : int
+val log_every : int

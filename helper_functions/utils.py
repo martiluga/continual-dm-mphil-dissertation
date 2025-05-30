@@ -13,7 +13,7 @@ from typing import Union
 from argparse import Namespace
 import json
 import wandb
-from custom_metrics import get_metrics_dict
+from custom_metrics import get_metrics_train
 
 # defining functions
 def get_parent_dir():
@@ -57,6 +57,7 @@ def run_dune_project(args: Union[Namespace, dict], results_path: str, run=None, 
                 if run is not None:
                     run.log({"ocaml_output": line.strip()})
                     wandb_log_train_metrics(run, line)
+                    #TODO: Change later on if I want to log all metrics
                     wandb_log_custom_metrics(run, results_path)
             proc.wait()
     except subprocess.CalledProcessError as e:
@@ -78,6 +79,7 @@ def parse_duneproj_args():
     parser.add_argument("--version", default='uncued', required=False, type=str, help="Should be `cued` or `uncued` version of the task.")
     parser.add_argument("--lr_sofo", default = 0.0001, required=False, type=float, help="This will be the value of the learning rate for the SOFO configuration.")
     parser.add_argument("--max_iter", default = 1000, required=False, type=int, help="Maximum number of training iterations.")
+    parser.add_argument("--log_every", default = 10, required=False, type=int, help="Number of iterations to log acc, ctxs and.")
     return parser.parse_args()
 
 # function that creates a new folder and deletes if it existed
@@ -148,11 +150,16 @@ def wandb_log_artifacts(run, results_folder):
     run.log_artifact(art)
 
 # get custom metrics from folder
-def wandb_log_custom_metrics(run, results_path: str):
-        metrics_dict = get_metrics_dict(results_path)
+#TODO: log metrics only every x iteration
+def wandb_log_custom_metrics(run, results_path: str, metrics_list=['mean']):
+        metrics_dict = get_metrics_train(results_path, metric_types=metrics_list)
         # if metrics dictionary is not empty
         if metrics_dict:
-            run.log(metrics_dict)
+            flat_metrics = {}
+            for ctx, metrics in metrics_dict.items():
+                for key, val in metrics.items():
+                    flat_metrics[f"{ctx}.{key}"] = val
+            run.log(flat_metrics)
 
 # main script function
 if __name__ == "__main__":
@@ -170,5 +177,6 @@ if __name__ == "__main__":
     finally:
         # save data
         wandb_log_artifacts(run, folder_path)
+        #wandb_log_custom_metrics(run, folder_path)
         # finish run
         run.finish()

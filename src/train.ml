@@ -50,14 +50,15 @@ module R = Rnn.Vanilla.Make (struct
     let seed = seed
   end)
 
-module C = Task.Context_transitions.Unstructured
+module C = Task.Context_transitions.Savings
+(* change to unstructured for other types *)
 
 (* for savings task *)
-(*let ctx_params = ()*)
+let ctx_params = ()
 
 (* for unstructured task *)
 (* C.{ n_ctxs; stickiness; stay_at_least } *)
-let ctx_params = C.{ n_ctxs; stickiness; stay_at_least }
+(*let ctx_params = C.{ n_ctxs; stickiness; stay_at_least }*)
 
 (* SOFO wrapper *)
 module M = struct
@@ -276,7 +277,7 @@ let optimise ~max_iter =
                1
                4));
         (* save the parameters every now and then *)
-        if k % 10 = 0
+        if k % log_every = 0
         then (
           let prms = M.P.value (O.params new_state) in
           (* save a checkpoint of parameters *)

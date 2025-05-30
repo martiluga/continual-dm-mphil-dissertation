@@ -10,5 +10,6 @@ val stay_at_least : int
 val reg : float
 val n_ctxs : int
 val seed : int
+val version_flag : string
 val lr_sofo : float
 val max_iter : int

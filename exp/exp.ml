@@ -11,14 +11,6 @@ module A = Owl.Dense.Matrix.Generic
 (* note: directory has to be created before code is ran ! *)
 let in_dir = Cmdargs.in_dir "-d"
 
-(*returns the tensor value but without tracking the gradients*)
-let primal_detach (x, _) = Tensor.detach x
-
-let _ =
-  match checkpoint with
-  | None -> Bos.Cmd.(v "rm" % "-f" % in_dir file) |> Bos.OS.Cmd.run |> ignore
-  | Some _ -> ()
-
 let version =
   match version_flag with
   | "cued" -> Sim.Cued
@@ -46,7 +38,6 @@ module M = struct
   module P = Rnn.P
 
   type data = Sim.data
-  type args = unit
 
   let times = List.range 0 t_max
 

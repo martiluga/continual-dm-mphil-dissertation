@@ -19,14 +19,6 @@ let _ =
   | None -> Bos.Cmd.(v "rm" % "-f" % in_dir file) |> Bos.OS.Cmd.run |> ignore
   | Some _ -> ()
 
-let version =
-  match version_flag with
-  | "cued" -> Task.Cued
-  | "uncued" -> Task.Uncued
-  | _ ->
-    invalid_arg
-      (Printf.sprintf "Invalid -version `%s`; must be `cued` or `uncued`." version_flag)
-
 let to_ba = Tensor.to_bigarray ~kind:base.ba_kind
 
 (* configuration of the SOFO optimizer *)
@@ -49,20 +41,22 @@ let config =
       }
 
 (* instantiate the RNN module *)
-module R = Rnn.Make (struct
+module R = Rnn.Vanilla.Make (struct
     let dim = dim
     let in_dim = in_dim (* extended one dimension to include contextual cue *)
     let out_dim = out_dim
     let fb_dim = fb_dim
-    let device = base.device
-    let kind = base.kind
     let seed = seed
   end)
+
+module C = Task.Context_transitions.Savings
+
+let ctx_params = () (* C.{ n_ctxs; stickiness; stay_at_least } *)
 
 (* SOFO wrapper *)
 module M = struct
   (* type of parameters we're optimising *)
-  module P = Rnn.P
+  module P = R.P
 
   type data = Task.data
   type args = unit
@@ -97,20 +91,15 @@ module M = struct
     let open Task in
     let open Maths in
     (*extracts size of hidden state h*)
-    let batch_size = List.hd_exn (shape state.R.h) in
-    let stimulus = data.stimuli |> at_time t ~shape:[ batch_size; 3 ] in
+    let batch_size = List.hd_exn (shape state.Rnn.Vanilla.h) in
+    let stimulus = data.stimuli |> at_time t ~shape:[ batch_size; 2 ] in
     let channel = data.channels |> at_time t ~shape:[ batch_size; 2 ] in
     let in_boundary = data.active_in_boundaries |> at_time t ~shape:[ batch_size; 2 ] in
     let out_boundary = data.active_out_boundaries |> at_time t ~shape:[ batch_size; 2 ] in
     let label =
       (*computes dot product between stimulus and in_boundary*)
       (*ommiting last element of last dimension for labels*)
-      let z =
-        Tensor.einsum
-          ~equation:"mi,mi->m"
-          [ stimulus |> Tensor.narrow ~dim:1 ~start:0 ~length:2; in_boundary ]
-          ~path:None
-      in
+      let z = Tensor.einsum ~equation:"mi,mi->m" [ stimulus; in_boundary ] ~path:None in
       Tensor.(f 0.5 * (f 1. + sign z)) |> Tensor.reshape ~shape:[ batch_size; 1 ]
     in
     let reward_fun output =
@@ -146,7 +135,7 @@ module M = struct
     (*function that retrieves the element at index 1 of the shape list*)
     (*essentially it retrieves batch size*)
     let batch_size = List.nth_exn (Tensor.shape data.stimuli) 1 in
-    let state = R.init_state ~batch_size prms.output_weights_init in
+    let state = R.init_state { batch_size } prms in
     let _, _, loss, ggn =
       List.fold
         times
@@ -218,7 +207,7 @@ module M = struct
     let open Rnn in
     let open Maths in
     let batch_size = List.nth_exn (Tensor.shape data.stimuli) 1 in
-    let state = R.init_state ~batch_size prms.output_weights_init in
+    let state = R.init_state { batch_size } prms in
     let _, _, accs, baselines, acts =
       List.fold
         times
@@ -248,13 +237,6 @@ module M = struct
     accs, baselines, acts
 end
 
-module T = Task.Make (struct
-    let device = base.device
-    let n_ctxs = n_ctxs
-    let version = version
-    let seed = seed
-  end)
-
 module O = Optimizer.SOFO (M)
 
 (* main meta-training loop *)
@@ -266,9 +248,9 @@ let optimise ~max_iter =
       try
         (* generate task data for the whole batch *)
         let data =
-          let kind = Task.Random in
-          let ctxs = T.sample_ctxs ~kind ~stickiness ~stay_at_least ~t_max batch_size in
-          T.sample ~ctxs:(ctxs, kind) ~t_max ~version batch_size
+          let ctxs = C.sample ~params:ctx_params ~coherence:(`random batch_size) ~t_max in
+          Owl.Dense.Matrix.Generic.save_txt ~out:(in_dir "ctxs_all") ctxs.ids;
+          Task.episodes ~ctxs batch_size
         in
         (* take one optimisation step with SOFO; this returns an updated optimiser state *)
         let loss, new_state = O.step ~config:(config k) ~state ~data ~args:() in
@@ -296,11 +278,10 @@ let optimise ~max_iter =
           (* save an example run with coherent context switches so we can see how well
              the network learns within-episode as meta-training progresses *)
           let data =
-            let kind = Task.Coherent in
-            let ctxs = T.sample_ctxs ~kind ~stickiness ~stay_at_least ~t_max batch_size in
-            T.sample ~ctxs:(ctxs, kind) ~t_max ~version batch_size
+            let ctxs = C.sample ~params:ctx_params ~coherence:`coherent ~t_max in
+            Task.episodes ~ctxs batch_size
           in
-          Owl.Dense.Matrix.Generic.save_txt ~out:(in_dir "ctxs") (fst data.ctxs);
+          Owl.Dense.Matrix.Generic.save_txt ~out:(in_dir "ctxs") data.ctxs.ids;
           let prms = M.P.map prms ~f:Maths.const in
           let accs, vs, acts = M.simulate ~prms data in
           Mat.(save_txt ~out:(in_dir "acc") accs);
@@ -310,7 +291,8 @@ let optimise ~max_iter =
       with
       | _e ->
         Convenience.print [%message "skip"];
-        prev_state, state, skipped + 1
+        raise _e
+      (*         prev_state, state, skipped + 1 *)
     in
     if k < max_iter
     then loop ~k:(k + 1) ~skipped ~prev_state ~state
@@ -326,36 +308,6 @@ let optimise ~max_iter =
   let state = O.init ~config:(config 0) prms in
   (* actually start the optimization loop *)
   loop ~k:0 ~state ~prev_state:state ~skipped:0
-
-(* example to print*)
-let print_example () =
-  let () =
-    Random.init seed;
-    Torch_core.Wrapper.manual_seed seed
-  in
-  let at_time t ~shape x =
-    x
-    |> Tensor.slice ~dim:0 ~start:(Some t) ~end_:(Some Int.(t + 1)) ~step:1
-    |> Tensor.reshape ~shape
-  in
-  let data =
-    let kind = Task.Random in
-    let ctxs = T.sample_ctxs ~kind ~stickiness ~stay_at_least ~t_max batch_size in
-    T.sample ~ctxs:(ctxs, kind) ~t_max ~version batch_size
-  in
-  let stim = data.stimuli |> at_time 0 ~shape:[ batch_size; 3 ] in
-  let arr = to_ba stim in
-  (* checking the stimuli prints *)
-  let _ = Mat.(save_txt ~out:(in_dir check_prints) arr) in
-  let cued =
-    match version with
-    | Cued -> true
-    | Uncued -> false
-  in
-  Convenience.print [%message (version_flag : string) (cued : bool)];
-  arr
-
-let _ = print_example ()
 
 (* let's optimise! *)
 let _ =

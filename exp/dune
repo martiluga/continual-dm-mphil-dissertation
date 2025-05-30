@@ -1,6 +1,6 @@
 (executable
  (name exp)
- (modules exp args)
+ (modules exp exp_typ args)
  (libraries cmdargs bos lib)
  (preprocess
   (pps ppx_sexp_message ppx-forward-torch)))

@@ -97,23 +97,21 @@ def wandb_log_artifacts(run, results_folder):
     run.log_artifact(art)
 
 # get custom metrics from folder
-def wandb_log_summary_metrics(run, results_path: str, metrics_list = ['mean', 'median', 'std', 'min', 'max', 'start', 'end']):
+def wandb_log_summary_metrics(run, results_path: str, metrics_list = None):
+        if metrics_list is None:
+            # default metrics to be computed
+            metrics_list = ['mean', 'median', 'std', 'min', 'max', 'start', 'end']
+
         metrics_dict = get_metrics_results(results_path, metric_types=metrics_list)
         flat_metrics = {}
-        for ctx, metrics in metrics_dict.items():
-            for metric_name, stat_dict in metrics.items():
-                for stat_type, stat in stat_dict.items():
-                    key_base = f"{ctx}.{metric_name}.{stat_type}"
-
-                    if isinstance(stat, dict):
-                        flat_metrics[f"{key_base}.value"] = str(stat.get('value'))
-                        flat_metrics[f"{key_base}.loc"] = str(stat.get('loc'))
-                    else:
-                        flat_metrics[f"{key_base}"] = str(stat)
-        print("Wandb Summary Metrics:")
-        for k, v in flat_metrics.items():
-            print(f"{k}: {v}")
-            
+        def flatten(d, parent_key=''):
+            for k, v in d.items():
+                key = f"{parent_key}.{k}" if parent_key else k
+                if isinstance(v, dict):
+                    flatten(v, key)
+                else:
+                    flat_metrics[key] = str(v)
+        flatten(metrics_dict)
         run.summary.update(flat_metrics)
 
 # parse arguments

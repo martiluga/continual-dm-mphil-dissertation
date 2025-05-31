@@ -50,15 +50,15 @@ module R = Rnn.Vanilla.Make (struct
     let seed = seed
   end)
 
-module C = Task.Context_transitions.Savings
+module C = Task.Context_transitions.Unstructured
 (* change to unstructured for other types *)
 
 (* for savings task *)
-let ctx_params = ()
+(*let ctx_params = ()*)
 
 (* for unstructured task *)
 (* C.{ n_ctxs; stickiness; stay_at_least } *)
-(*let ctx_params = C.{ n_ctxs; stickiness; stay_at_least }*)
+let ctx_params = C.{ n_ctxs; stickiness; stay_at_least }
 
 (* SOFO wrapper *)
 module M = struct

@@ -4,11 +4,19 @@ import pandas as pd
 import numpy as np
 import os
 from data_parser import get_clean_df
+import math
 
 # defining metrics
 def round_to_precision(val, float_prec=4):
     val = float(round(val, float_prec))
     return val
+
+# get floor position of median
+def get_median_floor_position(series):
+    n = len(series)
+    position = 0.5 * (n - 1)
+    floor_pos = math.floor(position)
+    return floor_pos
 
 # compute a metric and return its location
 def compute_metric(series, metric_type, float_prec=4):
@@ -21,8 +29,7 @@ def compute_metric(series, metric_type, float_prec=4):
         loc = None
     elif metric_type == 'median':
         val = round_to_precision(np.median(values), float_prec)
-        # TODO: Change this !! why can I not get loc of median directly ?
-        loc = series.index[(np.abs(series - val)).argmin()]
+        loc = get_median_floor_position(series)
     elif metric_type == 'min':
         val = round_to_precision(values.min(), float_prec)
         loc = series.idxmin()
@@ -65,7 +72,6 @@ def get_segment_boundaries(df):
         segments[i] = {'ctx': value, 'start': int(start), 'end': int(end)}
     return segments
 
-
 # given a dataframe and fields of start and end acc, access column and retrieve metrics for segment
 def summary_metrics(df, start, end, metric_types: list, metric_cols=['acc']):
     result = {}
@@ -77,7 +83,6 @@ def summary_metrics(df, start, end, metric_types: list, metric_cols=['acc']):
             continue
 
         result[metric] = {}
-
         for metric_type in metric_types:
             result[metric][metric_type] = compute_metric(metric_segment, metric_type)
 

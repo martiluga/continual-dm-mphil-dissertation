@@ -19,6 +19,7 @@ def use_latex():
 def plot_basic(df, use_latex = True):
     return False
 
+# TODO: use the retrieval of segments from custom metrics to avoid repetition
 def plot_ctxs_acc(df, plot_dir:str, filename:str, use_latex=True):
     # color code according to contexts
     unique_ctxs = df['ctxs'].unique()

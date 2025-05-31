@@ -9,6 +9,8 @@ import sys
 from typing import Union
 from argparse import Namespace
 import json
+import datetime
+import uuid
 
 # defining functions
 def get_parent_dir():
@@ -22,6 +24,14 @@ def make_folder(folder_name: str):
     if os.path.exists(folder_path):
         shutil.rmtree(folder_path)
     os.makedirs(folder_path)
+    return folder_path
+
+# unique id folder
+def make_folder_unique(base_folder: str):
+    timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+    unique_id = uuid.uuid4().hex[:6]
+    folder = f"{base_folder}_{timestamp}_{unique_id}"
+    folder_path = make_folder(folder)
     return folder_path
 
 # save parameters to json

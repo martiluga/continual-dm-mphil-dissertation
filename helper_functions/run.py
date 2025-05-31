@@ -6,7 +6,7 @@ from typing import Union
 from argparse import Namespace
 import wandb
 from custom_metrics import get_metrics_results
-from utils import get_parent_dir, save_to_json, make_folder, clean_line
+from utils import get_parent_dir, save_to_json, make_folder_unique, clean_line
 
 # defining functions
 # build dune command with arguments provided as input
@@ -119,7 +119,7 @@ def wandb_log_summary_metrics(run, results_path: str, metrics_list = None):
 def parse_duneproj_args():
     # TODO: Add checks for these arguments later
     parser = argparse.ArgumentParser(description="Parse command arguments")
-    parser.add_argument("--d", required=True, type=str, help="Path to results folder -- should be`_results` followed by name.")
+    parser.add_argument("--d", required=False, default='_results', type=str, help="Path to results folder -- should be`_results` followed by name.")
     parser.add_argument("--batch_size", default=256, required=False, type=int, help="Batch size -- defaults to 256 otherwise.")
     parser.add_argument("--dim", default=64, required=False, type=int, help="Number of hidden dimensions.")
     parser.add_argument("--t_max", default=400, required=False, type=int, help="Maximum timestep.")
@@ -138,7 +138,10 @@ def parse_duneproj_args():
 if __name__ == "__main__":
     dune_args = parse_duneproj_args()
     results_folder = dune_args.d
-    folder_path = make_folder(results_folder)
+    folder_path = make_folder_unique(results_folder)
+    print(folder_path)
+    # add run ids
+    dune_args.run_id = os.path.basename(folder_path)
     save_to_json(dune_args, folder_path)
     
     # log run into wandb

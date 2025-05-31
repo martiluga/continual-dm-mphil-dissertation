@@ -3,7 +3,7 @@ import argparse
 import pandas as pd
 import numpy as np
 import os
-from data_parser import get_clean_df
+from data_parser import get_clean_df, combine_dfs
 import math
 
 # defining metrics
@@ -73,7 +73,7 @@ def get_segment_boundaries(df):
     return segments
 
 # given a dataframe and fields of start and end acc, access column and retrieve metrics for segment
-def summary_metrics(df, start, end, metric_types: list, metric_cols=['acc']):
+def summary_metrics(df, start, end, metric_types: list, metric_cols: list):
     result = {}
 
     for metric in metric_cols:
@@ -89,10 +89,11 @@ def summary_metrics(df, start, end, metric_types: list, metric_cols=['acc']):
     return result
 
 # get metrics for simulation
-def get_metrics_results(results_path: str, metric_types:list, metric_cols=['acc']):
+def get_metrics_results(results_path: str, metric_types:list, metric_cols: list):
     files = os.listdir(results_path)
     if 'acc' and 'ctxs' in files:
-        df = combine_dfs(results_path, ['acc', 'ctxs'], '\t')
+        metric_cols.append('ctxs')
+        df = combine_dfs(results_path, metric_cols, sep='\t')
         start = df.index[0]
         end = df.index[-1]
         # by default, we will compute all metric types
@@ -107,32 +108,24 @@ def get_metrics_results(results_path: str, metric_types:list, metric_cols=['acc'
 
         # include segments
         metrics_output['segments'] = segments
+        print(metrics_output)
         return metrics_output
     else:
         print(f"Missing 'acc' or 'ctxs' files in the folder: {results_path}")
         print("Could not compute simulation metrics.")
         return None
-
-# combine datasets
-def combine_dfs(input_folder, col_headers, sep):
-    df_list = []
-    for col in col_headers:
-        df = get_clean_df(input_folder+'/'+col, sep=sep)
-        df.columns = [col]
-        df_list.append(df)
-    df_all = pd.concat(df_list, axis=1)
-    return df_all
-
+    
 # getting input folder
 def parse_metrics_args():
     #TODO: later on, add checks for these arguments
     parser = argparse.ArgumentParser(description="Parse command arguments")
     parser.add_argument("--d", required=True, type=str, help="Path to results folder -- should be`_results` followed by name.")
-    parser.add_argument("--metric_types", nargs='+', default=['mean', 'median', 'std', 'min', 'max', 'start', 'end'], type=str, help="Metric types to compute")
+    parser.add_argument("--metric_types", nargs='+', default=['mean', 'median', 'std', 'min', 'max', 'start', 'end'], type=str, help="Metric types to compute.")
+    parser.add_argument("--metric_cols", nargs='+', default=['acc', 'ema_acc', 'first_grad_acc', 'second_grad_acc'], type=str, help="Metric columns to consider.")
     return parser.parse_args()
 
 if __name__ == "__main__":
     metrics_args = parse_metrics_args()
     results_folder = os.path.basename(metrics_args.d)
     results_path = os.path.join(os.getcwd(), results_folder)
-    metrics_sim = get_metrics_results(results_path=results_path, metric_types=metrics_args.metric_types)
+    metrics = get_metrics_results(results_path=results_path, metric_types=metrics_args.metric_types, metric_cols=metrics_args.metric_cols)

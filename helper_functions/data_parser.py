@@ -1,22 +1,97 @@
 # import packages
 import pandas as  pd
 import argparse
+import numpy as np
+import os
 
 # defining functions to work with
-def parse_data_args():
-    parser = argparse.ArgumentParser(description="Parse input file to a workable file format")
-    parser.add_argument("input_file", type=str, help="Path to input data file")
-    parser.add_argument("--sep", required=True, type=str, help="Type of separator used in the file")
-    return parser.parse_args()
-
+# get a clean dataframe from the original output ocaml files
 def get_clean_df(input_file, sep):
     df = pd.read_csv(input_file, header=None, sep=sep, engine="python")
-    # all files contain an extra final tab -- delete
-    df = df.iloc[:, :-1]
+    # only if it contains extra tab
+    if len(df.columns) > 1:
+        df = df.iloc[:, :-1]
     return df
+
+# given a series, add exponential moving average to the dataset
+def compute_ema(target_values, span = 10):
+    ema = pd.Series(target_values).ewm(span=span, adjust=False).mean().to_numpy()
+    return ema
+
+# returns a numpy array with first gradient
+def compute_first_grad(target_values):
+    first_grad = np.gradient(target_values)
+    return first_grad
+
+# compute second derivative
+def compute_second_grad(target_values):
+    second_grad = np.gradient(compute_first_grad(target_values))
+    return second_grad
+
+# given a type of computation, transform target values into desired array
+def get_computation(target_values, computation_type):
+    if computation_type=='ema':
+        arr = compute_ema(target_values)
+    elif computation_type == 'first_grad':
+        arr = compute_first_grad(target_values)
+    elif computation_type == 'second_grad':
+        arr = compute_second_grad (target_values)
+    else:
+        raise ValueError (f"Unknown computation type: {computation_type}")
+    return arr
+
+# save dataframe
+def save_df(df, input_folder, col_name:str):
+    filename_save = input_folder+'/'+col_name
+    df.to_csv(filename_save, index=False, header=None)
+    print('saved df as', filename_save)
+
+# convert pandas series into dataframe
+def array_to_pd(arr):
+    df = pd.DataFrame(arr)
+    return df
+
+# combine datasets
+def combine_dfs(input_folder, col_headers, sep):
+    df_list = []
+    files = os.listdir(input_folder)
+    for col in col_headers:
+        if col not in files:
+            raise ValueError (f'Error ! Could find {col} within existing filenames of folder {input_folder}.')
+        df = get_clean_df(input_folder+'/'+col, sep=sep)
+        df.columns = [col]
+        df_list.append(df)
+    df_all = pd.concat(df_list, axis=1)
+    return df_all
+
+# given a dataframe with column names, it returns novel metrics on the column name specified
+def save_novel_computations(df, col_name, computations, folder):
+    for computation_type in computations:
+        arr = get_computation(df[col_name], computation_type)
+        new_df = array_to_pd(arr)
+        # delete first element because it is parsed to 0
+        #new_df = new_df.iloc[:, :]
+        print(new_df.iloc[0,:])
+        save_df(new_df, folder, computation_type+'_acc')
+    return
+
+# argument parser
+def parse_data_args():
+    parser = argparse.ArgumentParser(description="Parse input file to a workable file format")
+    parser.add_argument('--d', type=str, help="Path to input folder")
+    parser.add_argument("--input_file", required=False, type=str, help="Path to input data file")
+    parser.add_argument("--sep", required=False, default='\t', type=str, help="Type of separator used in the file")
+    parser.add_argument("--col_names", nargs='+', default=['acc'], help="Specify column name of dataframe on which to perform computations.")
+    parser.add_argument("--add_computations", nargs='+', default=['ema', 'first_grad', 'second_grad'], help="Specify type of computation to be added to the data.")
+    return parser.parse_args()
 
 # main script function
 if __name__ == "__main__":
     args = parse_data_args()
-    df = get_clean_df(args.input_file, sep=args.sep)
-    print (df.head)
+    df_acc_ctxs = combine_dfs(args.d, col_headers=['acc', 'ctxs'], sep='\t')
+    #df = get_clean_df(args.d+'/'+'ema_acc', sep='\t')
+    #print(len(df.columns))
+    for col_name in args.col_names:
+        print(col_name)
+        save_novel_computations(df_acc_ctxs, col_name, args.add_computations, folder=args.d)
+    #print (df_all.head)

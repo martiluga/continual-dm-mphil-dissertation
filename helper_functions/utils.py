@@ -24,6 +24,7 @@ def make_folder(folder_name: str):
     os.makedirs(folder_path)
     return folder_path
 
+# save parameters to json
 def save_to_json(args, folder_path: str):
     json_path = os.path.join(folder_path, "input_params.json")
     if isinstance(args, Namespace):

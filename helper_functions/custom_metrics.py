@@ -91,9 +91,10 @@ def summary_metrics(df, start, end, metric_types: list, metric_cols: list):
 # get metrics for simulation
 def get_metrics_results(results_path: str, metric_types:list, metric_cols: list):
     files = os.listdir(results_path)
+    
     if 'acc' and 'ctxs' in files:
-        metric_cols.append('ctxs')
-        df = combine_dfs(results_path, metric_cols, sep='\t')
+        combine_cols = metric_cols + ['ctxs']
+        df = combine_dfs(results_path, combine_cols, sep='\t')
         start = df.index[0]
         end = df.index[-1]
         # by default, we will compute all metric types
@@ -115,6 +116,11 @@ def get_metrics_results(results_path: str, metric_types:list, metric_cols: list)
         print("Could not compute simulation metrics.")
         return None
     
+# save metrics in csv
+def save_metrics(metrics_dict, folder, output_name = 'metrics.csv'):
+    df = pd.DataFrame(metrics_dict)
+    df.to_csv(folder+'/'+output_name)
+
 # getting input folder
 def parse_metrics_args():
     #TODO: later on, add checks for these arguments
@@ -122,6 +128,7 @@ def parse_metrics_args():
     parser.add_argument("--d", required=True, type=str, help="Path to results folder -- should be`_results` followed by name.")
     parser.add_argument("--metric_types", nargs='+', default=['mean', 'median', 'std', 'min', 'max', 'start', 'end'], type=str, help="Metric types to compute.")
     parser.add_argument("--metric_cols", nargs='+', default=['acc', 'ema_acc', 'first_grad_acc', 'second_grad_acc'], type=str, help="Metric columns to consider.")
+    parser.add_argument("--save_metrics", required=False, type=bool, default=True, help="Whether to save in a .csv file all the metrics computed.")
     return parser.parse_args()
 
 if __name__ == "__main__":
@@ -129,3 +136,5 @@ if __name__ == "__main__":
     results_folder = os.path.basename(metrics_args.d)
     results_path = os.path.join(os.getcwd(), results_folder)
     metrics = get_metrics_results(results_path=results_path, metric_types=metrics_args.metric_types, metric_cols=metrics_args.metric_cols)
+    if metrics_args.save_metrics:
+        save_metrics(metrics, results_folder)

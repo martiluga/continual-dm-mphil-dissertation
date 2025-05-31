@@ -102,7 +102,8 @@ def wandb_log_summary_metrics(run, results_path: str, metrics_list = None):
             # default metrics to be computed
             metrics_list = ['mean', 'median', 'std', 'min', 'max', 'start', 'end']
 
-        metrics_dict = get_metrics_results(results_path, metric_types=metrics_list)
+        # TODO: now it is only logging acc, but it could incorporate emma too !
+        metrics_dict = get_metrics_results(results_path, metric_types=metrics_list, metric_cols=['acc'])
         flat_metrics = {}
         def flatten(d, parent_key=''):
             for k, v in d.items():

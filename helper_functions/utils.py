@@ -55,7 +55,8 @@ def run_dune_project(args: Union[Namespace, dict], results_path: str, run=None, 
                 print(line, end='')
                 # every time a new loss is computed, complementary files are saved
                 if run is not None:
-                    run.log({"ocaml_output": line.strip()})
+                    # TODO: Add this as summary metrics or sth perhaps later
+                    #run.log({"ocaml_output": line.strip()})
                     wandb_log_train_metrics(run, line)
                     #TODO: Change later on if I want to log all metrics
                     wandb_log_custom_metrics(run, results_path)
@@ -63,32 +64,12 @@ def run_dune_project(args: Union[Namespace, dict], results_path: str, run=None, 
     except subprocess.CalledProcessError as e:
         print(f"Command failed: {e}")
 
-# parse arguments
-def parse_duneproj_args():
-    # TODO: Add checks for these arguments later
-    parser = argparse.ArgumentParser(description="Parse command arguments")
-    parser.add_argument("--d", required=True, type=str, help="Path to results folder -- should be`_results` followed by name.")
-    parser.add_argument("--batch_size", default=256, required=False, type=int, help="Batch size -- defaults to 256 otherwise.")
-    parser.add_argument("--dim", default=64, required=False, type=int, help="Number of hidden dimensions.")
-    parser.add_argument("--t_max", default=400, required=False, type=int, help="Maximum timestep.")
-    parser.add_argument("--stickiness", default=0.92, required=False, type=float, help="Stickiness of each context -- should be between 0 and 1.")
-    parser.add_argument("--stay_at_least", default=20, required=False, type=int, help="Minimum number of timesteps to keep a context.")
-    parser.add_argument("--reg", default=0.001, required=False, type=float, help="Regularization term; should be between 0 and 1.")
-    parser.add_argument("--n_ctxs", default=2, required=False, type=int, help="Number of contexts trained on.")
-    parser.add_argument("--seed", default=42, required=False, type=int, help="Seed used for initialization of random modules.")
-    parser.add_argument("--version", default='uncued', required=False, type=str, help="Should be `cued` or `uncued` version of the task.")
-    parser.add_argument("--lr_sofo", default = 0.0001, required=False, type=float, help="This will be the value of the learning rate for the SOFO configuration.")
-    parser.add_argument("--max_iter", default = 1000, required=False, type=int, help="Maximum number of training iterations.")
-    parser.add_argument("--log_every", default = 10, required=False, type=int, help="Number of iterations to log acc, ctxs and.")
-    return parser.parse_args()
-
 # function that creates a new folder and deletes if it existed
 def make_folder(folder_name: str):
     folder_path = os.path.join(os.getcwd(), folder_name)
     if os.path.exists(folder_path):
         shutil.rmtree(folder_path)
     os.makedirs(folder_path)
-    print('Created results folder:', folder_path)
     return folder_path
 
 def save_to_json(args, folder_path: str):
@@ -107,6 +88,7 @@ def use_wandb(args, folder_path):
         name=os.path.basename(folder_path),
         dir=folder_path
     )
+    # TODO: Change so other metrics can be logged every k%log_every for instance
     run.define_metric('*', step_metric='k')
     return run
 
@@ -160,6 +142,25 @@ def wandb_log_custom_metrics(run, results_path: str, metrics_list=['mean']):
                 for key, val in metrics.items():
                     flat_metrics[f"{ctx}.{key}"] = val
             run.log(flat_metrics)
+
+# parse arguments
+def parse_duneproj_args():
+    # TODO: Add checks for these arguments later
+    parser = argparse.ArgumentParser(description="Parse command arguments")
+    parser.add_argument("--d", required=True, type=str, help="Path to results folder -- should be`_results` followed by name.")
+    parser.add_argument("--batch_size", default=256, required=False, type=int, help="Batch size -- defaults to 256 otherwise.")
+    parser.add_argument("--dim", default=64, required=False, type=int, help="Number of hidden dimensions.")
+    parser.add_argument("--t_max", default=400, required=False, type=int, help="Maximum timestep.")
+    parser.add_argument("--stickiness", default=0.92, required=False, type=float, help="Stickiness of each context -- should be between 0 and 1.")
+    parser.add_argument("--stay_at_least", default=20, required=False, type=int, help="Minimum number of timesteps to keep a context.")
+    parser.add_argument("--reg", default=0.001, required=False, type=float, help="Regularization term; should be between 0 and 1.")
+    parser.add_argument("--n_ctxs", default=2, required=False, type=int, help="Number of contexts trained on.")
+    parser.add_argument("--seed", default=42, required=False, type=int, help="Seed used for initialization of random modules.")
+    parser.add_argument("--version", default='uncued', required=False, type=str, help="Should be `cued` or `uncued` version of the task.")
+    parser.add_argument("--lr_sofo", default = 0.0001, required=False, type=float, help="This will be the value of the learning rate for the SOFO configuration.")
+    parser.add_argument("--max_iter", default = 1000, required=False, type=int, help="Maximum number of training iterations.")
+    parser.add_argument("--log_every", default = 10, required=False, type=int, help="Number of iterations to log acc, ctxs and.")
+    return parser.parse_args()
 
 # main script function
 if __name__ == "__main__":

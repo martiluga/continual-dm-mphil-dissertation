@@ -6,17 +6,21 @@ import os
 from data_parser import get_clean_df
 
 # defining metrics
+def round_to_precision(val, float_prec=4):
+    val = float(round(val, float_prec))
+    return val
+
 def compute_metric(df, metric_type, float_prec=4):
     if metric_type == 'mean':
-        val = float(round(df.to_numpy().mean(), float_prec))
+        val = round_to_precision(df.to_numpy().mean())
     if metric_type == 'std':
-        val = float(round(df.to_numpy().std(), float_prec))
+        val = round_to_precision(df.to_numpy().std(), float_prec)
     elif metric_type == 'median':
-        val = float(round(np.median(df.to_numpy()), float_prec))
+        val = round_to_precision(np.median(df.to_numpy()))
     elif metric_type == 'min':
-        val = float(round(df.to_numpy().min(), float_prec))
+        val = round_to_precision(df.to_numpy().min())
     elif metric_type == 'max':
-        val = float(round(df.to_numpy().max(), float_prec))
+        val = round_to_precision(df.to_numpy().max())
     return val
 
 # from a results folder, get metrics from relevant files
@@ -51,7 +55,7 @@ def get_filtered_ctx_df(df, ctxs_df, ctx):
     return ctx_df
 
 # getting a dictionary with all metrics
-def get_metrics_train(results_path: str, metric_types=['mean'], metric_names=['acc']):
+def get_metrics_train(results_path: str, metric_types=['mean', 'compare_fall'], metric_names=['acc']):
     files_dict = get_files_dict(results_path)
     files = files_dict.keys()
 
@@ -82,6 +86,63 @@ def get_ctx_transition(df, from_ctx, to_ctx):
     transitions = np.where((ctxs[:-1] == from_ctx) & (ctxs[1:] == to_ctx))[0]
     return transitions[0] + 1 if transitions.size > 0 else None
 
+# get all context transitions and their performance changes
+# TODO: Make more modular
+# TODO: Might be worth waiting a few timesteps before gathering accs !
+def get_transition_metrics(df):
+    ctxs = df['ctxs'].to_numpy()
+    unique_ctxs = np.unique(ctxs)
+    transition_metrics = {}
+    
+    for from_ctx in unique_ctxs:
+        for to_ctx in unique_ctxs:
+            if from_ctx != to_ctx:
+                key = f'{from_ctx}_to_{to_ctx}'
+                transition_metrics[key] = []
+                
+                transitions = np.where((ctxs[:-1] == from_ctx) & (ctxs[1:] == to_ctx))[0]
+                
+                for trans_idx in transitions:
+                    pre_transition_acc = round_to_precision(df['acc'].iloc[trans_idx])
+                    post_transition_acc = round_to_precision(df['acc'].iloc[trans_idx + 1])
+                    acc_change = round_to_precision(post_transition_acc - pre_transition_acc)
+                    
+                    transition_metrics[key].append({
+                        'transition_point': int(trans_idx + 1),
+                        'pre_acc': pre_transition_acc,
+                        'post_acc': post_transition_acc,
+                        'acc_change': acc_change
+                    })
+    return transition_metrics
+
+# get first and last accuracy for each context
+def get_context_boundaries(df):
+    ctxs = df['ctxs'].to_numpy()
+    unique_ctxs = np.unique(ctxs)
+    boundary_metrics = {}
+    
+    for ctx in unique_ctxs:
+        ctx_indices = np.where(ctxs == ctx)[0]
+        segments = np.split(ctx_indices, np.where(np.diff(ctx_indices) != 1)[0] + 1)
+        
+        boundary_metrics[int(ctx)] = []
+        
+        for segment in segments:
+            if len(segment) > 0:
+                first_acc = round_to_precision(df['acc'].iloc[segment[0]])
+                last_acc = round_to_precision(df['acc'].iloc[segment[-1]])
+                
+                boundary_metrics[int(ctx)].append({
+
+                    # NOTE: time indices for files start at 1 so we add + 1
+                    'start_idx': int(segment[0])+1,
+                    'end_idx': int(segment[-1])+1,
+                    'first_acc': first_acc,
+                    'last_acc': last_acc,
+                    'acc_improvement': round_to_precision(last_acc - first_acc)
+                })
+    return boundary_metrics
+
 #TODO: adjust all of these metrics so they are better defined
 # get R matrix to compute BWT, FWT
 def get_R_matrix(df, simulation_type):
@@ -99,9 +160,6 @@ def get_R_matrix(df, simulation_type):
         R = None
     return R
 
-def get_backward_transfer(R):
-    return None
-
 def get_forward_transfer(R):
     return None
 
@@ -110,10 +168,13 @@ def get_metrics_simulation(results_path: str, simulation_type='savings'):
     files = os.listdir(results_path)
     if 'acc' and 'ctxs' in files:
         df = combine_dfs(results_path, ['acc', 'ctxs'], '\t')
-        R = get_R_matrix(df, simulation_type)
+        #R = get_maximum_of_min(df, simulation_type)
         # TODO: change this completely -- also, I should be getting a dictionary !
-        savings = R[0,1]-R[1,1]
-        return savings
+        #savings = R[0,1]-R[1,1]
+        # TODO: Make more general !
+        transition_acc = get_transition_metrics(df)
+        boundary_acc = get_context_boundaries(df)
+        return transition_acc
     else:
         print('Missing acc or ctxs files in the folder '+results_path)
         print('Could not compute simulation metrics.')
@@ -141,5 +202,5 @@ if __name__ == "__main__":
     metrics_args = parse_metrics_args()
     results_folder = os.path.basename(metrics_args.d)
     results_path = os.path.join(os.getcwd(), results_folder)
-    metrics_train = get_metrics_train(results_path=results_path, metric_types=metrics_args.metric_types)
+    #metrics_train = get_metrics_train(results_path=results_path, metric_types=metrics_args.metric_types)
     metrics_sim = get_metrics_simulation(results_path=results_path, simulation_type='savings')

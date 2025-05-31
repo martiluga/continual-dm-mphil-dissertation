@@ -64,6 +64,7 @@ def combine_dfs(input_folder, col_headers, sep):
     df_all = pd.concat(df_list, axis=1)
     return df_all
 
+# TODO: might be beneficial to get the first and second grad comps from EMA !
 # given a dataframe with column names, it returns novel metrics on the column name specified
 def save_novel_computations(df, col_name, computations, folder):
     for computation_type in computations:
@@ -93,5 +94,6 @@ if __name__ == "__main__":
     #print(len(df.columns))
     for col_name in args.col_names:
         print(col_name)
+        # TODO: Change this so perhaps first and second grad computations are from EMA !
         save_novel_computations(df_acc_ctxs, col_name, args.add_computations, folder=args.d)
     #print (df_all.head)

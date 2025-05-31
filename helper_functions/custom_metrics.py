@@ -91,7 +91,7 @@ def summary_metrics(df, start, end, metric_types: list, metric_cols: list):
 # get metrics for simulation
 def get_metrics_results(results_path: str, metric_types:list, metric_cols: list):
     files = os.listdir(results_path)
-    
+
     if 'acc' and 'ctxs' in files:
         combine_cols = metric_cols + ['ctxs']
         df = combine_dfs(results_path, combine_cols, sep='\t')
@@ -117,6 +117,7 @@ def get_metrics_results(results_path: str, metric_types:list, metric_cols: list)
         return None
     
 # save metrics in csv
+# TODO: Save more cleanly so there is mean, ... for each metric
 def save_metrics(metrics_dict, folder, output_name = 'metrics.csv'):
     df = pd.DataFrame(metrics_dict)
     df.to_csv(folder+'/'+output_name)

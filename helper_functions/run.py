@@ -5,8 +5,8 @@ import os
 from typing import Union
 from argparse import Namespace
 import wandb
-from custom_metrics import get_metrics_results
-from utils import get_parent_dir, save_to_json, make_folder_unique, clean_line
+from .custom_metrics import get_metrics_results
+from .utils import get_parent_dir, save_to_json, make_folder_unique, clean_line, make_folder
 
 # defining functions
 # build dune command with arguments provided as input
@@ -139,6 +139,8 @@ if __name__ == "__main__":
     dune_args = parse_duneproj_args()
     results_folder = dune_args.d
     folder_path = make_folder_unique(results_folder)
+    # change dune arguments to new folder path
+    dune_args.d = folder_path
     print(folder_path)
     # add run ids
     dune_args.run_id = os.path.basename(folder_path)

@@ -14,7 +14,8 @@ def get_clean_df(input_file, sep):
     return df
 
 # given a series, add exponential moving average to the dataset
-def compute_ema(target_values, span = 10):
+# TODO: figure out what best ema is!
+def compute_ema(target_values, span = 30):
     ema = pd.Series(target_values).ewm(span=span, adjust=False).mean().to_numpy()
     return ema
 
@@ -29,13 +30,14 @@ def compute_second_grad(target_values):
     return second_grad
 
 # given a type of computation, transform target values into desired array
+# TODO: make this cleaner so ema is computed before maybe
 def get_computation(target_values, computation_type):
     if computation_type=='ema':
         arr = compute_ema(target_values)
     elif computation_type == 'first_grad':
-        arr = compute_first_grad(target_values)
+        arr = compute_first_grad(compute_ema(target_values))
     elif computation_type == 'second_grad':
-        arr = compute_second_grad (target_values)
+        arr = compute_second_grad (compute_ema(target_values))
     else:
         raise ValueError (f"Unknown computation type: {computation_type}")
     return arr

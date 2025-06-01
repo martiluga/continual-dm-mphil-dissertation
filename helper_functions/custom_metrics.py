@@ -3,7 +3,7 @@ import argparse
 import pandas as pd
 import numpy as np
 import os
-from data_parser import get_clean_df, combine_dfs
+from .data_parser import get_clean_df, combine_dfs
 import math
 
 # defining metrics
@@ -92,7 +92,7 @@ def summary_metrics(df, start, end, metric_types: list, metric_cols: list):
 def get_metrics_results(results_path: str, metric_types:list, metric_cols: list):
     files = os.listdir(results_path)
 
-    if 'acc' and 'ctxs' in files:
+    if 'acc' in files and 'ctxs' in files:
         combine_cols = metric_cols + ['ctxs']
         df = combine_dfs(results_path, combine_cols, sep='\t')
         start = df.index[0]

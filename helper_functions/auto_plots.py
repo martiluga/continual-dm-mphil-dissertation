@@ -3,7 +3,7 @@ import matplotlib as mpl
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
-from utils import make_folder
+from .utils import make_folder
 
 # defining functions
 def use_latex():

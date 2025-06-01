@@ -30,7 +30,7 @@ def make_folder(folder_name: str):
 def make_folder_unique(base_folder: str):
     timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
     unique_id = uuid.uuid4().hex[:6]
-    folder = f"{base_folder}_{unique_id}_{timestamp}"
+    folder = f"{base_folder}_{timestamp}_{unique_id}"
     folder_path = make_folder(folder)
     return folder_path
 

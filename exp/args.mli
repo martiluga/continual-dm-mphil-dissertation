@@ -1,3 +1,5 @@
+val in_dir : string -> string
+val out_dir : string -> string
 val batch_size : int
 val dim : int
 val in_dim : int

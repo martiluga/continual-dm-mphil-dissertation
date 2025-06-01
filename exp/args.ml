@@ -1,5 +1,7 @@
 open Base
 
+let in_dir = Cmdargs.(in_dir "-d")
+let out_dir = Cmdargs.(in_dir "-o")
 let batch_size = Cmdargs.(get_int "-batch_size" |> default 256)
 let dim = Cmdargs.(get_int "-dim" |> default 64)
 let t_max = Cmdargs.(get_int "-t_max" |> default 400)

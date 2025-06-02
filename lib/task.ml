@@ -140,7 +140,7 @@ module Context_transitions = struct
       let init_angle = random_angle () in
       (* increase one degree at a time *)
       let angle_step = 1 in
-      let steps_max = 180 in
+      let steps_max = 90 in
       let num_blocks = 3 in
       (* TODO: Check this later bc it never errors out !*)
       if t_max % num_blocks <> 0

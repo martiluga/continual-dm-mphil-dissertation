@@ -2,6 +2,7 @@ open Typ
 open Base
 open Torch
 include Task_typ
+open Sofo
 
 let seed_everything seed =
   Random.init seed;
@@ -33,8 +34,9 @@ let random_on_circle s =
   Arr.(z / l2norm ~axis:last_axis z)
 (*we normalize along the last dimension jsut added in order to have vectors along the unit circle*)
 
-(* Generate a random float in -pi, pi *)
-let random_angle () = Random.float Float.(2.0 *. pi) -. Float.pi
+(* Generate a random float in 0 to 360 *)
+let random_angle () = Random.int 360
+let convert_deg_to_rad deg = Float.of_int deg *. Float.pi /. 180.0
 
 (* Given an angle theta, return (cos theta, sin theta) *)
 let coords_of_angle theta = Float.(cos theta, sin theta)
@@ -122,12 +124,12 @@ module Context_transitions = struct
 
   (* boiling frog with half turn (pi) in output *)
   module BoilingFrog = struct
-    type params = { n_ctxs : int (* this will eventually define the rotation *) }
+    type params = unit
 
     (*batch size is a positional input, while others are labeled inputs*)
     (*labeled must be called by the name, positional must go at the end and order must be respected*)
     (*all inputs are required too*)
-    let sample ~params ~coherence ~t_max =
+    let sample ~params:() ~coherence ~t_max =
       let batch_size =
         match coherence with
         | `coherent -> 1
@@ -135,39 +137,39 @@ module Context_transitions = struct
       in
       (* change this accordingly *)
       (* TODO put this as input later !*)
-      let total_rotation = Float.(pi / Int.to_float 3) in
       let init_angle = random_angle () in
-      let angle_step = Float.(total_rotation / of_int params.n_ctxs) in
-      let num_blocks = params.n_ctxs + 1 in
+      (* increase one degree at a time *)
+      let angle_step = 1 in
+      let steps_max = 180 in
+      let num_blocks = 3 in
       (* TODO: Check this later bc it never errors out !*)
       if t_max % num_blocks <> 0
-      then failwith "t_max should be a multiple of the number of contexts + 1!";
-      let ctx_length = t_max / num_blocks in
-      (* TODO: Does it make sense to generate randomly ? or from 0 ? Or maybe use 2pi !*)
-      let starts = Array.init batch_size ~f:(fun _ -> Random.int params.n_ctxs) in
-      (* sample a context randomly first and then wrap around ctx sequence *)
+      then failwith "t_max - steps_max should be a multiple of 2 !";
+      let ctx_length = (t_max - steps_max) / 2 in
+      let n_ctxs = ctx_length + 1 in
+      let starts = Array.init batch_size ~f:(fun _ -> 0) in
       let ctxs = Owl.Dense.Matrix.Generic.create Bigarray.int t_max batch_size 0 in
-      let out_boundaries = Arr.zeros [| batch_size; params.n_ctxs; 2 |] in
+      let out_boundaries = Arr.zeros [| batch_size; n_ctxs; 2 |] in
       for t = 0 to t_max - 1 do
-        let block = t / ctx_length in
         for i = 0 to batch_size - 1 do
           (* get remainder of start + phase *)
           let c =
-            if block < params.n_ctxs
-            then (starts.(i) + block) % params.n_ctxs
-            else starts.(i)
+            if t < ctx_length || t > ctx_length + steps_max
+            then 0
+            else starts.(i) + t - ctx_length
           in
-          let angle = Float.((of_int c * angle_step) + init_angle) in
-          let x, y = coords_of_angle angle in
+          let angle_deg = (c * angle_step) + init_angle in
+          (*Convenience.print [%message (angle_deg : int)];*)
+          let x, y = coords_of_angle (convert_deg_to_rad angle_deg) in
           Owl.Dense.Matrix.Generic.set ctxs t i c;
           Arr.set out_boundaries [| i; c; 0 |] x;
           Arr.set out_boundaries [| i; c; 1 |] y
         done
       done;
-      let in_boundaries = random_on_circle [ batch_size; params.n_ctxs ] in
+      let in_boundaries = random_on_circle [ batch_size; n_ctxs ] in
       let device = base.device in
       { coherence
-      ; n_ctxs = params.n_ctxs
+      ; n_ctxs
       ; ids = ctxs
       ; t_max
       ; in_boundaries = Tensor.of_bigarray ~device in_boundaries

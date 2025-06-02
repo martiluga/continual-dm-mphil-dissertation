@@ -4,6 +4,7 @@ open Forward_torch
 open Lib
 open Typ
 open Args
+open Sofo
 module A = Owl.Dense.Matrix.Generic
 module Sys = Stdlib.Sys
 
@@ -27,12 +28,12 @@ module C = Task.Context_transitions.BoilingFrog
 (* change to unstructured for other types *)
 
 (* for savings task *)
-(*let ctx_params = ()*)
+let ctx_params = ()
 
 (* for unstructured task *)
 (* C.{ n_ctxs; stickiness; stay_at_least } *)
 (*let ctx_params = C.{ n_ctxs; stickiness; stay_at_least }*)
-let ctx_params = C.{ n_ctxs }
+(*let ctx_params = C.{ n_ctxs }*)
 
 (* SOFO wrapper *)
 module M = struct

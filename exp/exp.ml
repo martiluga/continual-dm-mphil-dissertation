@@ -4,7 +4,6 @@ open Forward_torch
 open Lib
 open Typ
 open Args
-open Sofo
 module A = Owl.Dense.Matrix.Generic
 module Sys = Stdlib.Sys
 

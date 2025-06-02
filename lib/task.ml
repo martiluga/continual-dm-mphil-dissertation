@@ -2,7 +2,6 @@ open Typ
 open Base
 open Torch
 include Task_typ
-open Sofo
 
 let seed_everything seed =
   Random.init seed;

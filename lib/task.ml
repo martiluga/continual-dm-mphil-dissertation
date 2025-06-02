@@ -33,38 +33,11 @@ let random_on_circle s =
   Arr.(z / l2norm ~axis:last_axis z)
 (*we normalize along the last dimension jsut added in order to have vectors along the unit circle*)
 
-(* TODO: Could delete this !*)
-(* fom random point, rotate *)
-let starts_random_go_gradual ~t ~t_max ~init_angle ~total_rotation =
-  (* Rotate from initial_angle by a fraction of total_rotation *)
-  let delta = Float.(total_rotation * of_int t / of_int t_max) in
-  let angle = Float.(init_angle + delta) in
-  [| Float.cos angle; Float.sin angle |]
-(* Unit vector on the circle *)
+(* Generate a random float in -pi, pi *)
+let random_angle () = Random.float Float.(2.0 *. pi) -. Float.pi
 
-(* it goes to pi -- could change it !*)
-(* make it in args potentially *)
-(* TODO: Change max angle as needed !*)
-let starts_random_goes_gradual s =
-  let s = Array.of_list s in
-  let batch_size = s.(0) in
-  let n_ctxs = s.(1) in
-  let angle_step = Float.(pi / Int.to_float 3) /. Float.of_int n_ctxs in
-  let init_dirs = random_on_circle [ batch_size ] in
-  let result = Arr.zeros [| batch_size; n_ctxs; 2 |] in
-  for i = 0 to batch_size - 1 do
-    let x0 = Arr.get init_dirs [| i; 0 |] in
-    let y0 = Arr.get init_dirs [| i; 1 |] in
-    let theta0 = Float.atan2 y0 x0 in
-    for c = 0 to n_ctxs - 1 do
-      let theta = theta0 +. (Float.of_int c *. angle_step) in
-      let x = Float.cos theta in
-      let y = Float.sin theta in
-      Arr.set result [| i; c; 0 |] x;
-      Arr.set result [| i; c; 1 |] y
-    done
-  done;
-  result
+(* Given an angle theta, return (cos theta, sin theta) *)
+let coords_of_angle theta = Float.(cos theta, sin theta)
 
 module Context_transitions = struct
   (* Completely random, unstructured, discrete context transitions *)
@@ -160,6 +133,11 @@ module Context_transitions = struct
         | `coherent -> 1
         | `random bs -> bs
       in
+      (* change this accordingly *)
+      (* TODO put this as input later !*)
+      let total_rotation = Float.(pi / Int.to_float 3) in
+      let init_angle = random_angle () in
+      let angle_step = Float.(total_rotation / of_int params.n_ctxs) in
       let num_blocks = params.n_ctxs + 1 in
       (* TODO: Check this later bc it never errors out !*)
       if t_max % num_blocks <> 0
@@ -169,6 +147,7 @@ module Context_transitions = struct
       let starts = Array.init batch_size ~f:(fun _ -> Random.int params.n_ctxs) in
       (* sample a context randomly first and then wrap around ctx sequence *)
       let ctxs = Owl.Dense.Matrix.Generic.create Bigarray.int t_max batch_size 0 in
+      let out_boundaries = Arr.zeros [| batch_size; params.n_ctxs; 2 |] in
       for t = 0 to t_max - 1 do
         let block = t / ctx_length in
         for i = 0 to batch_size - 1 do
@@ -178,11 +157,14 @@ module Context_transitions = struct
             then (starts.(i) + block) % params.n_ctxs
             else starts.(i)
           in
-          Owl.Dense.Matrix.Generic.set ctxs t i c
+          let angle = Float.((of_int c * angle_step) + init_angle) in
+          let x, y = coords_of_angle angle in
+          Owl.Dense.Matrix.Generic.set ctxs t i c;
+          Arr.set out_boundaries [| i; c; 0 |] x;
+          Arr.set out_boundaries [| i; c; 1 |] y
         done
       done;
       let in_boundaries = random_on_circle [ batch_size; params.n_ctxs ] in
-      let out_boundaries = starts_random_goes_gradual [ batch_size; params.n_ctxs ] in
       let device = base.device in
       { coherence
       ; n_ctxs = params.n_ctxs

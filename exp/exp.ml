@@ -12,6 +12,7 @@ module Sys = Stdlib.Sys
 
 (*returns the tensor value but without tracking the gradients*)
 let primal_detach (x, _) = Tensor.detach x
+let to_ba = Tensor.to_bigarray ~kind:base.ba_kind
 
 (* instantiate the RNN module *)
 module R = Rnn.Vanilla.Make (struct
@@ -138,6 +139,9 @@ let () =
     let ctxs = C.sample ~params:ctx_params ~coherence:`coherent ~t_max in
     Task.episodes ~ctxs batch_size
   in
+  (*let arr = data.ctxs.out_boundaries |> Tensor.to_float0_exn in
+  (*let slice0 = Owl.Dense.Ndarray.Generic.slice_left arr slice0_mat in*)
+  Mat.save_txt ~out:(out_dir "out_boundaries") arr;*)
   Owl.Dense.Matrix.Generic.save_txt ~out:(out_dir "ctxs") data.ctxs.ids;
   let prms = M.P.map prms ~f:Maths.const in
   let accs, vs, acts = M.simulate ~prms data in

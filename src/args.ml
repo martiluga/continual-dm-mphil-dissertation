@@ -12,7 +12,7 @@ let seed = Cmdargs.(get_int "-seed" |> default 42)
 
 (* this variable will set the version of cued vs uncued *)
 let version_flag = Cmdargs.get_string "-version_flag" |> Option.value ~default:"uncued"
-let in_dim = Cmdargs.(get_int "-in_dim" |> default 2)
+let in_dim = Cmdargs.(get_int "-in_dim" |> default 3)
 let out_dim = Cmdargs.(get_int "-out_dim" |> default 2)
 let fb_dim = Cmdargs.(get_int "-fb_dim" |> default 1)
 let lr_sofo = Cmdargs.(get_float "-lr_sofo" |> default 0.0001)

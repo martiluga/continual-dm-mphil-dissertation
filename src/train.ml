@@ -58,7 +58,7 @@ let config =
 (* instantiate the RNN module *)
 module R = Rnn.Vanilla.Make (struct
     let dim = dim
-    let in_dim = in_dim + 1 (* adding one bc inputs are 3D if cued *)
+    let in_dim = in_dim (* adding one bc inputs are 3D if cued *)
     let out_dim = out_dim
     let fb_dim = fb_dim
     let seed = seed
@@ -359,11 +359,6 @@ let optimise ~max_iter =
         if k % log_every = 0
         then (
           let prms = M.P.value (O.params new_state) in
-          (* save a checkpoint of parameters *)
-          M.P.T.save
-            ~kind:base.ba_kind
-            prms
-            ~out:(in_dir (Printf.sprintf "params_%i.bin" k));
           (* save an example run with coherent context switches so we can see how well
              the network learns within-episode as meta-training progresses *)
           let data =

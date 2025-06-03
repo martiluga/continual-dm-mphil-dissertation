@@ -34,7 +34,7 @@ let () = Convenience.print [%message (version_flag : string)]
 (* instantiate the RNN module *)
 module R = Rnn.Vanilla.Make (struct
     let dim = dim
-    let in_dim = in_dim + 1 (* extended one dimension to include contextual cue *)
+    let in_dim = in_dim (* extended one dimension to include contextual cue *)
     let out_dim = out_dim
     let fb_dim = fb_dim
     let seed = seed

@@ -2,6 +2,7 @@ open Typ
 open Base
 open Torch
 include Task_typ
+open Sofo
 
 let seed_everything seed =
   Random.init seed;
@@ -35,10 +36,15 @@ let random_on_circle s =
 
 (* Generate a random float in 0 to 360 *)
 let random_angle () = Random.int 360
-let convert_deg_to_rad deg = Float.of_int deg *. Float.pi /. 180.0
+let convert_deg_to_rad deg = deg *. Float.pi /. 180.0
 
 (* Given an angle theta, return (cos theta, sin theta) *)
 let coords_of_angle theta = Float.(cos theta, sin theta)
+
+let get_batch ~coherence =
+  match coherence with
+  | `coherent -> 1
+  | `random bs -> bs
 
 module Context_transitions = struct
   (* Completely random, unstructured, discrete context transitions *)
@@ -138,7 +144,7 @@ module Context_transitions = struct
       (* TODO put this as input later !*)
       let init_angle = random_angle () in
       (* increase one degree at a time *)
-      let angle_step = 1 in
+      let angle_step = 1.0 in
       let steps_max = 90 in
       let num_blocks = 3 in
       (* TODO: Check this later bc it never errors out !*)
@@ -157,9 +163,10 @@ module Context_transitions = struct
             then 0
             else starts.(i) + t - ctx_length
           in
-          let angle_deg = (c * angle_step) + init_angle in
+          let angle_deg = Float.((of_int c * angle_step) + of_int init_angle) in
           (*Convenience.print [%message (angle_deg : int)];*)
           let x, y = coords_of_angle (convert_deg_to_rad angle_deg) in
+          Convenience.print [%message (x : float) (y : float) (angle_deg : float)];
           Owl.Dense.Matrix.Generic.set ctxs t i c;
           Arr.set out_boundaries [| i; c; 0 |] x;
           Arr.set out_boundaries [| i; c; 1 |] y

@@ -22,6 +22,18 @@ let _ =
 
 let to_ba = Tensor.to_bigarray ~kind:base.ba_kind
 
+(* Convert the string into our internal variant type. *)
+let version : [ `cued_change | `cued_ctx | `uncued ] =
+  match version_flag with
+  | "cued_change" -> `cued_change
+  | "cued_ctx" -> `cued_ctx
+  | "uncued" -> `uncued
+  | _ ->
+    invalid_arg
+      (Printf.sprintf
+         "Invalid -version “%s”; must be one of: cued_change, cued_ctx, uncued."
+         version_flag)
+
 (* configuration of the SOFO optimizer *)
 let config =
   let eta0 = lr_sofo in
@@ -70,6 +82,16 @@ module M = struct
 
   let times = List.range 0 t_max
 
+  type version =
+    [ `cued_change
+    | `cued_ctx
+    | `uncued
+    ]
+
+  let compute_change ~ctx_prev ~ctx_now =
+    let diff = Tensor.ne_tensor ctx_prev ctx_now in
+    Tensor.to_dtype ~dtype:(Tensor.kind ctx_prev) ~non_blocking:true ~copy:true diff
+
   (*slice tensor x at time t along dimension 0 and return it in the specified shape we want*)
   let at_time t ~shape x =
     x
@@ -94,7 +116,7 @@ module M = struct
     in
     y, dy
 
-  let one_step ~prms ~data ~state ~feedback t =
+  let one_step ~prms ~(version : version) ~data ~state ~feedback ~simulate t =
     let open Task in
     let open Maths in
     (*extracts size of hidden state h*)
@@ -102,11 +124,38 @@ module M = struct
     let stimulus = data.stimuli |> at_time t ~shape:[ batch_size; 2 ] in
     let channel = data.channels |> at_time t ~shape:[ batch_size; 2 ] in
     let in_boundary = data.active_in_boundaries |> at_time t ~shape:[ batch_size; 2 ] in
+    let ctx_size = if simulate then 1 else batch_size in
     let out_boundary = data.active_out_boundaries |> at_time t ~shape:[ batch_size; 2 ] in
+    (* now modify label and stimulus accordingly *)
+    let ctx_now = Tensor.of_bigarray data.ctxs.ids |> at_time t ~shape:[ ctx_size; 1 ] in
+    let cued_stimulus =
+      match version with
+      | `cued_ctx -> Tensor.cat ~dim:1 [ stimulus; ctx_now ]
+      | `cued_change ->
+        let ctx_change =
+          if t > 0
+          then (
+            let ctx_prev =
+              Tensor.of_bigarray data.ctxs.ids
+              |> at_time Int.(t - 1) ~shape:[ ctx_size; 1 ]
+            in
+            compute_change ~ctx_prev ~ctx_now)
+          else (* if t = 0 *)
+            ctx_now
+        in
+        Tensor.cat ~dim:1 [ stimulus; ctx_change ]
+      | `uncued -> stimulus
+    in
     let label =
       (*computes dot product between stimulus and in_boundary*)
       (*ommiting last element of last dimension for labels*)
-      let z = Tensor.einsum ~equation:"mi,mi->m" [ stimulus; in_boundary ] ~path:None in
+      let z =
+        Tensor.einsum
+          ~equation:"mi,mi->m"
+          (* narrow down tensor in case it has 3D *)
+          [ cued_stimulus |> Tensor.narrow ~dim:1 ~start:0 ~length:2; in_boundary ]
+          ~path:None
+      in
       Tensor.(f 0.5 * (f 1. + sign z)) |> Tensor.reshape ~shape:[ batch_size; 1 ]
     in
     let reward_fun output =
@@ -132,7 +181,9 @@ module M = struct
     in
     (* update the state of the RNN (which includes running some reward-based plasticity on some of its own weights *)
     (*feedback from previous timestep is fed into current update, and new feedback is returned*)
-    let return = R.update ~prms ~feedback ~stimulus:(const stimulus) ~reward_fun state in
+    let return =
+      R.update ~prms ~feedback ~stimulus:(const cued_stimulus) ~reward_fun state
+    in
     let feedback = return.reward in
     return, label, feedback
 
@@ -143,6 +194,7 @@ module M = struct
     (*essentially it retrieves batch size*)
     let batch_size = List.nth_exn (Tensor.shape data.stimuli) 1 in
     let state = R.init_state { batch_size } prms in
+    let simulate = false in
     let _, _, loss, ggn =
       List.fold
         times
@@ -150,7 +202,9 @@ module M = struct
         ~f:(fun (state, feedback, loss, ggn) t ->
           (*step for automatic memory management to free unused memory*)
           Stdlib.Gc.major ();
-          let return, label, feedback = one_step ~prms ~data ~state ~feedback t in
+          let return, label, feedback =
+            one_step ~prms ~version ~data ~state ~feedback ~simulate t
+          in
           (* collateral info contained movement and logits *)
           let _, logits = return.collateral_info in
           let loss =
@@ -216,12 +270,15 @@ module M = struct
     let batch_size = List.nth_exn (Tensor.shape data.stimuli) 1 in
     let state = R.init_state { batch_size } prms in
     let _, _, accs, baselines, acts =
+      let simulate = true in
       List.fold
         times
         ~init:(state, None, [], [], [])
         ~f:(fun (state, feedback, accs, baselines, acts) t ->
           Stdlib.Gc.major ();
-          let return, _, feedback = one_step ~prms ~data ~state ~feedback t in
+          let return, _, feedback =
+            one_step ~prms ~version ~data ~state ~feedback ~simulate t
+          in
           let acc = Tensor.mean (primal_detach return.reward) |> Tensor.to_float0_exn in
           let baseline = primal (reshape return.baseline ~shape:[ 1; batch_size ]) in
           let act =

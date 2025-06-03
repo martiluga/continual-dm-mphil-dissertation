@@ -175,7 +175,7 @@ module M = struct
         Tensor.einsum
           ~equation:"mi,mi->m"
           (* narrow down tensor in case it has 3D *)
-          [ cued_stimulus |> Tensor.narrow ~dim:1 ~start:0 ~length:2; in_boundary ]
+          [ stimulus; in_boundary ]
           ~path:None
       in
       Tensor.(f 0.5 * (f 1. + sign z)) |> Tensor.reshape ~shape:[ batch_size; 1 ]

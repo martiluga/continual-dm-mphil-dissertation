@@ -128,7 +128,7 @@ def parse_duneproj_args():
     parser.add_argument("--reg", default=0.001, required=False, type=float, help="Regularization term; should be between 0 and 1.")
     parser.add_argument("--n_ctxs", default=2, required=False, type=int, help="Number of contexts trained on.")
     parser.add_argument("--seed", default=42, required=False, type=int, help="Seed used for initialization of random modules.")
-    parser.add_argument("--version", default='uncued', required=False, type=str, help="Should be `cued` or `uncued` version of the task.")
+    parser.add_argument("--version_flag", default='uncued', required=False, type=str, help="Should be `cued` or `uncued` version of the task.")
     parser.add_argument("--lr_sofo", default = 0.0001, required=False, type=float, help="This will be the value of the learning rate for the SOFO configuration.")
     parser.add_argument("--max_iter", default = 1000, required=False, type=int, help="Maximum number of training iterations.")
     parser.add_argument("--log_every", default = 10, required=False, type=int, help="Number of iterations to log acc, ctxs and.")

@@ -23,11 +23,13 @@ let _ =
 let to_ba = Tensor.to_bigarray ~kind:base.ba_kind
 
 (* Convert the string into our internal variant type. *)
-let version : [ `cued_change | `cued_ctx | `uncued ] =
+let version : [ `cued_change | `cued_ctx | `uncued | `cued_ctx_onehot ] =
   match version_flag with
   | "cued_change" -> `cued_change
   | "cued_ctx" -> `cued_ctx
   | "uncued" -> `uncued
+  | "cued_ctx_onehot" ->
+    `cued_ctx_onehot (* this version contains one-hot encoding of the context *)
   | _ ->
     invalid_arg
       (Printf.sprintf
@@ -56,7 +58,7 @@ let config =
 (* instantiate the RNN module *)
 module R = Rnn.Vanilla.Make (struct
     let dim = dim
-    let in_dim = in_dim (* extended one dimension to include contextual cue *)
+    let in_dim = in_dim
     let out_dim = out_dim
     let fb_dim = fb_dim
     let seed = seed
@@ -86,6 +88,7 @@ module M = struct
     [ `cued_change
     | `cued_ctx
     | `uncued
+    | `cued_ctx_onehot
     ]
 
   let ones_tensor size = Tensor.ones ~kind:base.kind ~device:base.device [ size; 1 ]
@@ -128,6 +131,7 @@ module M = struct
     let in_boundary = data.active_in_boundaries |> at_time t ~shape:[ batch_size; 2 ] in
     let out_boundary = data.active_out_boundaries |> at_time t ~shape:[ batch_size; 2 ] in
     (* now modify label and stimulus accordingly *)
+    (* ----------------- from here on starts the cued task logic ----------------- *)
     let ctx_size = if simulate then 1 else batch_size in
     let ctx_now =
       Tensor.of_bigarray ~device:base.device data.ctxs.ids
@@ -143,15 +147,25 @@ module M = struct
           then (
             let ctx_prev =
               Tensor.of_bigarray ~device:base.device data.ctxs.ids
-              |> at_time Int.(t - 1) ~shape:[ batch_size; 1 ]
+              |> at_time Int.(t - 1) ~shape:[ ctx_size; 1 ]
             in
             compute_change ~ctx_prev ~ctx_now)
           else (* if t = 0 *)
             ctx_now
         in
         Tensor.cat ~dim:1 [ stimulus; Tensor.(ctx_change * ones_tensor batch_size) ]
+      | `cued_ctx_onehot ->
+        let ctx_flat = Tensor.squeeze ctx_now in
+        let raw_onehot = Tensor.one_hot ctx_flat ~num_classes:n_ctxs in
+        let onehot =
+          if ctx_size = 1
+          then Tensor.(raw_onehot * ones_tensor batch_size)
+          else raw_onehot
+        in
+        Tensor.cat ~dim:1 [ stimulus; onehot ]
       | `uncued -> stimulus
     in
+    (* ----------------- finished cued task logic ----------------- *)
     let label =
       (*computes dot product between stimulus and in_boundary*)
       (*ommiting last element of last dimension for labels*)

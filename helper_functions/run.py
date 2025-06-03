@@ -156,6 +156,6 @@ if __name__ == "__main__":
     finally:
         if run is not None:
             # save data
-            wandb_log_artifacts(run, folder_path)
-            wandb_log_summary_metrics(run, folder_path)
+            #wandb_log_artifacts(run, folder_path)
+            #wandb_log_summary_metrics(run, folder_path)
             run.finish()

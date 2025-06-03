@@ -3,6 +3,7 @@ open Torch
 open Forward_torch
 open Lib
 open Typ
+open Sofo
 open Args
 module A = Owl.Dense.Matrix.Generic
 module Sys = Stdlib.Sys
@@ -12,18 +13,34 @@ module Sys = Stdlib.Sys
 
 (*returns the tensor value but without tracking the gradients*)
 let primal_detach (x, _) = Tensor.detach x
+
+(* Convert the string into our internal variant type. *)
+let version : [ `cued_change | `cued_ctx | `uncued | `cued_ctx_onehot ] =
+  match version_flag with
+  | "cued_change" -> `cued_change
+  | "cued_ctx" -> `cued_ctx
+  | "uncued" -> `uncued
+  | "cued_ctx_onehot" ->
+    `cued_ctx_onehot (* this version contains one-hot encoding of the context *)
+  | _ ->
+    invalid_arg
+      (Printf.sprintf
+         "Invalid -version “%s”; must be one of: cued_change, cued_ctx, uncued."
+         version_flag)
+
 let to_ba = Tensor.to_bigarray ~kind:base.ba_kind
+let () = Convenience.print [%message (version_flag : string)]
 
 (* instantiate the RNN module *)
 module R = Rnn.Vanilla.Make (struct
     let dim = dim
-    let in_dim = in_dim (* extended one dimension to include contextual cue *)
+    let in_dim = in_dim + 1 (* extended one dimension to include contextual cue *)
     let out_dim = out_dim
     let fb_dim = fb_dim
     let seed = seed
   end)
 
-module C = Task.Context_transitions.BoilingFrog
+module C = Task.Context_transitions.Savings
 (* change to unstructured for other types *)
 
 (* for savings task *)
@@ -41,6 +58,19 @@ module M = struct
 
   let times = List.range 0 t_max
 
+  type version =
+    [ `cued_change
+    | `cued_ctx
+    | `uncued
+    | `cued_ctx_onehot
+    ]
+
+  let ones_tensor size = Tensor.ones ~kind:base.kind ~device:base.device [ size; 1 ]
+
+  let compute_change ~ctx_prev ~ctx_now =
+    let diff = Tensor.ne_tensor ctx_prev ctx_now in
+    Tensor.to_dtype ~dtype:(Tensor.kind ctx_prev) ~non_blocking:true ~copy:true diff
+
   (*slice tensor x at time t along dimension 0 and return it in the specified shape we want*)
   let at_time t ~shape x =
     x
@@ -51,7 +81,7 @@ module M = struct
   let to_int_tensor =
     Tensor.(to_dtype ~non_blocking:false ~copy:true ~dtype:Torch_core.Kind.(T i32))
 
-  let one_step ~prms ~data ~state ~feedback t =
+  let one_step ~prms ~(version : version) ~data ~state ~feedback ~simulate t =
     let open Task in
     let open Maths in
     (*extracts size of hidden state h*)
@@ -60,10 +90,61 @@ module M = struct
     let channel = data.channels |> at_time t ~shape:[ batch_size; 2 ] in
     let in_boundary = data.active_in_boundaries |> at_time t ~shape:[ batch_size; 2 ] in
     let out_boundary = data.active_out_boundaries |> at_time t ~shape:[ batch_size; 2 ] in
+    (* now modify label and stimulus accordingly *)
+    (* ----------------- from here on starts the cued task logic ----------------- *)
+    let ctx_size = if simulate then 1 else batch_size in
+    let ctx_now =
+      Tensor.of_bigarray ~device:base.device data.ctxs.ids
+      |> at_time t ~shape:[ ctx_size; 1 ]
+    in
+    let cued_stimulus =
+      match version with
+      | `cued_ctx ->
+        Tensor.cat ~dim:1 [ stimulus; Tensor.(ctx_now * ones_tensor batch_size) ]
+      | `cued_change ->
+        let ctx_change =
+          if t > 0
+          then (
+            let ctx_prev =
+              Tensor.of_bigarray ~device:base.device data.ctxs.ids
+              |> at_time Int.(t - 1) ~shape:[ ctx_size; 1 ]
+            in
+            compute_change ~ctx_prev ~ctx_now)
+          else (* if t = 0 *)
+            ctx_now
+        in
+        Tensor.cat ~dim:1 [ stimulus; Tensor.(ctx_change * ones_tensor batch_size) ]
+      | `cued_ctx_onehot ->
+        let ctx_flat = Tensor.squeeze ctx_now in
+        let raw_onehot = Tensor.one_hot ctx_flat ~num_classes:n_ctxs in
+        let onehot =
+          if ctx_size = 1
+          then Tensor.(raw_onehot * ones_tensor batch_size)
+          else raw_onehot
+        in
+        Tensor.cat ~dim:1 [ stimulus; onehot ]
+      | `uncued ->
+        let zeros = Tensor.zeros [ batch_size; 1 ] in
+        Tensor.cat ~dim:1 [ stimulus; zeros ]
+    in
+    if simulate
+    then
+      Convenience.print
+        [%message
+          (Tensor.to_bigarray ~kind:Bigarray.float32 cued_stimulus
+           |> Owl.Dense.Matrix.S.to_arrays
+           : float array array)];
+    (* ----------------- finished cued task logic ----------------- *)
     let label =
       (*computes dot product between stimulus and in_boundary*)
       (*ommiting last element of last dimension for labels*)
-      let z = Tensor.einsum ~equation:"mi,mi->m" [ stimulus; in_boundary ] ~path:None in
+      let z =
+        Tensor.einsum
+          ~equation:"mi,mi->m"
+          (* narrow down tensor in case it has 3D *)
+          [ stimulus; in_boundary ]
+          ~path:None
+      in
       Tensor.(f 0.5 * (f 1. + sign z)) |> Tensor.reshape ~shape:[ batch_size; 1 ]
     in
     let reward_fun output =
@@ -89,7 +170,9 @@ module M = struct
     in
     (* update the state of the RNN (which includes running some reward-based plasticity on some of its own weights *)
     (*feedback from previous timestep is fed into current update, and new feedback is returned*)
-    let return = R.update ~prms ~feedback ~stimulus:(const stimulus) ~reward_fun state in
+    let return =
+      R.update ~prms ~feedback ~stimulus:(const cued_stimulus) ~reward_fun state
+    in
     let feedback = return.reward in
     return, label, feedback
 
@@ -101,12 +184,15 @@ module M = struct
     let batch_size = List.nth_exn (Tensor.shape data.stimuli) 1 in
     let state = R.init_state { batch_size } prms in
     let _, _, accs, baselines, acts =
+      let simulate = true in
       List.fold
         times
         ~init:(state, None, [], [], [])
         ~f:(fun (state, feedback, accs, baselines, acts) t ->
           Stdlib.Gc.major ();
-          let return, _, feedback = one_step ~prms ~data ~state ~feedback t in
+          let return, _, feedback =
+            one_step ~prms ~version ~data ~state ~feedback ~simulate t
+          in
           let acc = Tensor.mean (primal_detach return.reward) |> Tensor.to_float0_exn in
           let baseline = primal (reshape return.baseline ~shape:[ 1; batch_size ]) in
           let act =

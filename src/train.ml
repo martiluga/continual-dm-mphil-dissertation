@@ -58,7 +58,7 @@ let config =
 (* instantiate the RNN module *)
 module R = Rnn.Vanilla.Make (struct
     let dim = dim
-    let in_dim = in_dim
+    let in_dim = in_dim + 1 (* adding one bc inputs are 3D if cued *)
     let out_dim = out_dim
     let fb_dim = fb_dim
     let seed = seed
@@ -163,7 +163,9 @@ module M = struct
           else raw_onehot
         in
         Tensor.cat ~dim:1 [ stimulus; onehot ]
-      | `uncued -> stimulus
+      | `uncued ->
+        let zeros = Tensor.zeros [ batch_size; 1 ] in
+        Tensor.cat ~dim:1 [ stimulus; zeros ]
     in
     (* ----------------- finished cued task logic ----------------- *)
     let label =
@@ -173,7 +175,7 @@ module M = struct
         Tensor.einsum
           ~equation:"mi,mi->m"
           (* narrow down tensor in case it has 3D *)
-          [ cued_stimulus |> Tensor.narrow ~dim:1 ~start:0 ~length:2; in_boundary ]
+          [ stimulus; in_boundary ]
           ~path:None
       in
       Tensor.(f 0.5 * (f 1. + sign z)) |> Tensor.reshape ~shape:[ batch_size; 1 ]

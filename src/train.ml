@@ -88,6 +88,8 @@ module M = struct
     | `uncued
     ]
 
+  let ones_tensor size = Tensor.ones ~kind:base.kind ~device:base.device [ size; 1 ]
+
   let compute_change ~ctx_prev ~ctx_now =
     let diff = Tensor.ne_tensor ctx_prev ctx_now in
     Tensor.to_dtype ~dtype:(Tensor.kind ctx_prev) ~non_blocking:true ~copy:true diff
@@ -124,29 +126,30 @@ module M = struct
     let stimulus = data.stimuli |> at_time t ~shape:[ batch_size; 2 ] in
     let channel = data.channels |> at_time t ~shape:[ batch_size; 2 ] in
     let in_boundary = data.active_in_boundaries |> at_time t ~shape:[ batch_size; 2 ] in
-    let ctx_size = if simulate then 1 else batch_size in
     let out_boundary = data.active_out_boundaries |> at_time t ~shape:[ batch_size; 2 ] in
     (* now modify label and stimulus accordingly *)
+    let ctx_size = if simulate then 1 else batch_size in
     let ctx_now =
       Tensor.of_bigarray ~device:base.device data.ctxs.ids
       |> at_time t ~shape:[ ctx_size; 1 ]
     in
     let cued_stimulus =
       match version with
-      | `cued_ctx -> Tensor.cat ~dim:1 [ stimulus; ctx_now ]
+      | `cued_ctx ->
+        Tensor.cat ~dim:1 [ stimulus; Tensor.(ctx_now * ones_tensor batch_size) ]
       | `cued_change ->
         let ctx_change =
           if t > 0
           then (
             let ctx_prev =
               Tensor.of_bigarray ~device:base.device data.ctxs.ids
-              |> at_time Int.(t - 1) ~shape:[ ctx_size; 1 ]
+              |> at_time Int.(t - 1) ~shape:[ batch_size; 1 ]
             in
             compute_change ~ctx_prev ~ctx_now)
           else (* if t = 0 *)
             ctx_now
         in
-        Tensor.cat ~dim:1 [ stimulus; ctx_change ]
+        Tensor.cat ~dim:1 [ stimulus; Tensor.(ctx_change * ones_tensor batch_size) ]
       | `uncued -> stimulus
     in
     let label =

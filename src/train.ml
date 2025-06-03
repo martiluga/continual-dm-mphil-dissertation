@@ -127,7 +127,10 @@ module M = struct
     let ctx_size = if simulate then 1 else batch_size in
     let out_boundary = data.active_out_boundaries |> at_time t ~shape:[ batch_size; 2 ] in
     (* now modify label and stimulus accordingly *)
-    let ctx_now = Tensor.of_bigarray data.ctxs.ids |> at_time t ~shape:[ ctx_size; 1 ] in
+    let ctx_now =
+      Tensor.of_bigarray ~device:base.device data.ctxs.ids
+      |> at_time t ~shape:[ ctx_size; 1 ]
+    in
     let cued_stimulus =
       match version with
       | `cued_ctx -> Tensor.cat ~dim:1 [ stimulus; ctx_now ]
@@ -136,7 +139,7 @@ module M = struct
           if t > 0
           then (
             let ctx_prev =
-              Tensor.of_bigarray data.ctxs.ids
+              Tensor.of_bigarray ~device:base.device data.ctxs.ids
               |> at_time Int.(t - 1) ~shape:[ ctx_size; 1 ]
             in
             compute_change ~ctx_prev ~ctx_now)

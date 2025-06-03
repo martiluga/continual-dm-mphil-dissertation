@@ -132,6 +132,7 @@ def parse_duneproj_args():
     parser.add_argument("--lr_sofo", default = 0.0001, required=False, type=float, help="This will be the value of the learning rate for the SOFO configuration.")
     parser.add_argument("--max_iter", default = 1000, required=False, type=int, help="Maximum number of training iterations.")
     parser.add_argument("--log_every", default = 10, required=False, type=int, help="Number of iterations to log acc, ctxs and.")
+    parser.add_argument("--in_dim", default=2, required=False, type=int, help="Number of input dimensions -- might change depending on task (cued vs uncued).")
     return parser.parse_args()
 
 # main script function

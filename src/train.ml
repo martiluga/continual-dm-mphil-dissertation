@@ -92,6 +92,7 @@ module M = struct
     ]
 
   let ones_tensor size = Tensor.ones ~kind:base.kind ~device:base.device [ size; 1 ]
+  let zeros_tensor size = Tensor.zeros ~kind:base.kind ~device:base.device [ size; 1 ]
 
   let compute_change ~ctx_prev ~ctx_now =
     let diff = Tensor.ne_tensor ctx_prev ctx_now in
@@ -164,7 +165,7 @@ module M = struct
         in
         Tensor.cat ~dim:1 [ stimulus; onehot ]
       | `uncued ->
-        let zeros = Tensor.zeros [ batch_size; 1 ] in
+        let zeros = zeros_tensor batch_size in
         Tensor.cat ~dim:1 [ stimulus; zeros ]
     in
     (* ----------------- finished cued task logic ----------------- *)

@@ -11,6 +11,7 @@ from argparse import Namespace
 import json
 import datetime
 import uuid
+import pandas as pd
 
 # defining functions
 def get_parent_dir():
@@ -47,3 +48,40 @@ def save_to_json(args, folder_path: str):
 def clean_line(line):
     line = line.replace('(', '').replace(')', '').strip().split()
     return line
+
+# given two dataframes, add new columns to existing
+def add_new_cols(df_prev, df_new):
+    prev_columns = list(df_prev.columns)
+    new_only_cols = [col for col in df_new.columns if col not in prev_columns]
+    final_columns = prev_columns + new_only_cols
+
+    for col in final_columns:
+        if col not in df_prev.columns:
+            df_prev[col] = pd.NA
+        if col not in df_new.columns:
+            df_new[col] = pd.NA
+
+    df_prev = df_prev[final_columns]
+    df_new = df_new[final_columns]
+
+    return pd.concat([df_prev, df_new], ignore_index=True)
+
+# load json to existing excel
+def load_json_to_df(excel_path: str, json_path: str, save_to_excel = True):
+    with open(json_path, 'r', encoding='utf-8', errors='replace') as jf:
+        data = json.load(jf)
+
+    if isinstance(data, dict):
+        records = [data]
+    elif isinstance(data, list):
+        records = data
+    else:
+        raise ValueError("JSON file must contain an object or a list of objects")
+
+    df_new = pd.DataFrame(records)
+    df_prev= pd.read_excel(excel_path, engine='openpyxl')
+    df = add_new_cols(df_prev, df_new)
+
+    if save_to_excel:
+        df.to_excel(excel_path, index=False, engine='openpyxl')
+    return df

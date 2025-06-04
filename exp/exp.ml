@@ -124,16 +124,9 @@ module M = struct
         in
         Tensor.cat ~dim:1 [ stimulus; onehot ]
       | `uncued ->
-        let zeros = Tensor.zeros [ batch_size; 1 ] in
+        let zeros = Tensor.zeros ~kind:base.kind ~device:base.device [ batch_size; 1 ] in
         Tensor.cat ~dim:1 [ stimulus; zeros ]
     in
-    if simulate
-    then
-      Convenience.print
-        [%message
-          (Tensor.to_bigarray ~kind:Bigarray.float32 cued_stimulus
-           |> Owl.Dense.Matrix.S.to_arrays
-           : float array array)];
     (* ----------------- finished cued task logic ----------------- *)
     let label =
       (*computes dot product between stimulus and in_boundary*)

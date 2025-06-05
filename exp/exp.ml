@@ -40,11 +40,13 @@ module R = Rnn.Vanilla.Make (struct
     let seed = seed
   end)
 
-module C = Task.Context_transitions.Savings
+module C = Task.Context_transitions.Recovery
+
 (* change to unstructured for other types *)
+let ctx_params = C.{ tev = None; tneg = 5 }
 
 (* for savings task *)
-let ctx_params = ()
+(*let ctx_params = ()*)
 
 (* for unstructured task *)
 (* C.{ n_ctxs; stickiness; stay_at_least } *)
@@ -82,7 +84,16 @@ module M = struct
   let to_int_tensor =
     Tensor.(to_dtype ~non_blocking:false ~copy:true ~dtype:Torch_core.Kind.(T i32))
 
-  let one_step ~prms ~(version : version) ~data ~state ~feedback ~simulate t =
+  let one_step
+        ~prms
+        ~(version : version)
+        ~data
+        ~state
+        ~(feedback : Maths.t option)
+        ~(prev_baseline : Tensor.t option)
+        ~simulate
+        t
+    =
     let open Task in
     let open Maths in
     (*extracts size of hidden state h*)
@@ -154,11 +165,27 @@ module M = struct
       let logits_ = primal_detach logits in
       let choices = Tensor.(f 0.5 * (f 1. + sign logits_)) |> to_int_tensor in
       let labels = Tensor.detach label |> to_int_tensor in
-      let reward =
-        (*computes reward by comparing element-wise the choices and the labels*)
+      let equivalence =
         Tensor.(eq_tensor choices labels)
         |> Tensor.to_dtype ~dtype:base.kind ~non_blocking:true ~copy:true
         |> const
+      in
+      let reward =
+        if simulate
+        then (
+          (* extract the single scalar in ctx_now: *)
+          let ctx = Owl.Dense.Matrix.Generic.get data.ctxs.ids t 0 in
+          if ctx = -1
+          then (
+            match prev_baseline with
+            | Some b -> b |> const
+            | None -> equivalence)
+          else
+            (* computes reward by comparing element-wise the choices and the labels *)
+            equivalence)
+        else
+          (* fallback reward when not simulating *)
+          equivalence
       in
       reward, (movement, logits)
     in
@@ -167,7 +194,16 @@ module M = struct
     let return =
       R.update ~prms ~feedback ~stimulus:(const cued_stimulus) ~reward_fun state
     in
-    let feedback = return.reward in
+    let feedback =
+      if simulate
+      then (
+        (* extract the single scalar in ctx_now: *)
+        let ctx = Owl.Dense.Matrix.Generic.get data.ctxs.ids t 0 in
+        if ctx <> -1 then Some return.reward else None)
+      else
+        (* not simulating - always return Some reward *)
+        Some return.reward
+    in
     return, label, feedback
 
   (* this is what Martina will have to re-code in python *)
@@ -178,14 +214,18 @@ module M = struct
     let batch_size = List.nth_exn (Tensor.shape data.stimuli) 1 in
     let state = R.init_state { batch_size } prms in
     let _, _, accs, baselines, acts =
-      let simulate = true in
       List.fold
         times
         ~init:(state, None, [], [], [])
         ~f:(fun (state, feedback, accs, baselines, acts) t ->
           Stdlib.Gc.major ();
+          let prev_baseline =
+            if t = 0
+            then None
+            else Some (Tensor.view (List.hd_exn baselines) ~size:[ batch_size; 1 ])
+          in
           let return, _, feedback =
-            one_step ~prms ~version ~data ~state ~feedback ~simulate t
+            one_step ~prms ~version ~data ~state ~feedback ~prev_baseline ~simulate t
           in
           let acc = Tensor.mean (primal_detach return.reward) |> Tensor.to_float0_exn in
           let baseline = primal (reshape return.baseline ~shape:[ 1; batch_size ]) in
@@ -195,7 +235,7 @@ module M = struct
                  (slice return.state.h ~dim:0 ~step:1 ~start:(Some 0) ~end_:(Some 1))
                  ~shape:[ 1; -1 ])
           in
-          return.state, Some feedback, acc :: accs, baseline :: baselines, act :: acts)
+          return.state, feedback, acc :: accs, baseline :: baselines, act :: acts)
     in
     let accs = List.rev accs |> Array.of_list |> fun x -> Mat.(of_array x (-1) 1) in
     let baselines =

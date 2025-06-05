@@ -34,13 +34,6 @@ let random_on_circle s =
   Arr.(z / l2norm ~axis:last_axis z)
 (*we normalize along the last dimension jsut added in order to have vectors along the unit circle*)
 
-(* Generate a random float in 0 to 360 *)
-let random_angle () = Random.int 360
-let convert_deg_to_rad deg = deg *. Float.pi /. 180.0
-
-(* Given an angle theta, return (cos theta, sin theta) *)
-let coords_of_angle theta = Float.(cos theta, sin theta)
-
 let get_batch ~coherence =
   match coherence with
   | `coherent -> 1
@@ -131,6 +124,16 @@ module Context_transitions = struct
   module BoilingFrog = struct
     type params = unit
 
+    let angle_step = 1.0
+    let steps_max = 90
+
+    (* Generate a random float in 0 to 360 *)
+    let random_angle () = Random.int 360
+    let convert_deg_to_rad deg = deg *. Float.pi /. 180.0
+
+    (* Given an angle theta, return (cos theta, sin theta) *)
+    let coords_of_angle theta = Float.(cos theta, sin theta)
+
     (*batch size is a positional input, while others are labeled inputs*)
     (*labeled must be called by the name, positional must go at the end and order must be respected*)
     (*all inputs are required too*)
@@ -144,12 +147,6 @@ module Context_transitions = struct
       (* TODO put this as input later !*)
       let init_angle = random_angle () in
       (* increase one degree at a time *)
-      let angle_step = 1.0 in
-      let steps_max = 90 in
-      let num_blocks = 3 in
-      (* TODO: Check this later bc it never errors out !*)
-      if t_max % num_blocks <> 0
-      then failwith "t_max - steps_max should be a multiple of 2 !";
       let ctx_length = (t_max - steps_max) / 2 in
       let n_ctxs = ctx_length + 1 in
       let starts = Array.init batch_size ~f:(fun _ -> 0) in
@@ -173,6 +170,67 @@ module Context_transitions = struct
         done
       done;
       let in_boundaries = random_on_circle [ batch_size; n_ctxs ] in
+      let device = base.device in
+      { coherence
+      ; n_ctxs
+      ; ids = ctxs
+      ; t_max
+      ; in_boundaries = Tensor.of_bigarray ~device in_boundaries
+      ; out_boundaries = Tensor.of_bigarray ~device out_boundaries
+      }
+  end
+
+  module Recovery = struct
+    (* both spontaneous and evoked will be modeled with this *)
+
+    (* it will have three different contexts: P+, P- and Pc*)
+    type params =
+      { tev :
+          int option (* if there is a tP_pos, then use that for evoked recovery timing *)
+      ; tneg : int
+      }
+
+    let n_ctxs = 3 (* positive, negative and channel trials *)
+
+    let get_evoked_time t =
+      match t with
+      | None -> 0
+      (* extracts value stored inside Some and adds it to u *)
+      | Some t -> t
+
+    let sample ~params ~coherence ~t_max =
+      (* it will always spend a third of tmax in init *)
+      let tinit = t_max / 3 in
+      (* get where there is or not evoked recovery *)
+      let tev = get_evoked_time params.tev in
+      let tneg = params.tneg in
+      (* remaining time will be allocated to channel trials *)
+      let tc = t_max - tinit - tneg - tev in
+      if tc < 0 then failwith (Printf.sprintf "%d in this setup there is no tc!" tc);
+      let batch_size =
+        match coherence with
+        | `coherent -> 1
+        | `random bs -> bs
+      in
+      let starts = Array.init batch_size ~f:(fun _ -> Random.int 2) in
+      let ctxs = Owl.Dense.Matrix.Generic.create Bigarray.int t_max batch_size 0 in
+      for t = 0 to t_max - 1 do
+        for i = 0 to batch_size - 1 do
+          let c =
+            if t < tinit
+            then starts.(i)
+            else if t < tinit + tneg
+            then abs (1 - starts.(i))
+            else if t < tinit + tneg + tev
+            then starts.(i)
+            (* we are in channel trials here *)
+            else -1
+          in
+          Owl.Dense.Matrix.Generic.set ctxs t i c
+        done
+      done;
+      let in_boundaries = random_on_circle [ batch_size; n_ctxs ] in
+      let out_boundaries = random_on_circle [ batch_size; n_ctxs ] in
       let device = base.device in
       { coherence
       ; n_ctxs

@@ -16,3 +16,6 @@ let version_flag = Cmdargs.(get_string "-version_flag" |> default "uncued")
 let in_dim = Cmdargs.(get_int "-in_dim" |> default 3)
 let out_dim = Cmdargs.(get_int "-out_dim" |> default 2)
 let fb_dim = Cmdargs.(get_int "-fb_dim" |> default 1)
+
+(* Always setting simulate to true here !*)
+let simulate = Cmdargs.(get_bool "-simulate" |> default true)

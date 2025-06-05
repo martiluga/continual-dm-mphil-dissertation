@@ -16,9 +16,15 @@ def build_dune_args_cmd(args: Union[Namespace, dict]):
     if not isinstance(args, dict):
         args = vars(args)
     for arg_name, arg_val in args.items():
-        if arg_val is not None:
-            add_args.append(f'-{arg_name}')
-            add_args.append(str(arg_val))
+        if arg_val is None:
+            continue
+        if isinstance(arg_val, bool):
+            if arg_val:
+                add_args.append(f"-{arg_name}")
+                add_args.append("true" if arg_val else "false")
+            continue
+        add_args.append(f'-{arg_name}')
+        add_args.append(str(arg_val))
     return add_args
 
 # run the specified dune project
@@ -116,9 +122,9 @@ def wandb_log_summary_metrics(run, results_path: str, metrics_list = None):
         run.summary.update(flat_metrics)
 
 # parse arguments
-def parse_duneproj_args():
-    # TODO: Add checks for these arguments later
+def parse_duneproj_args(remaining_argv):
     parser = argparse.ArgumentParser(description="Parse command arguments")
+    # TODO: Add checks for these arguments later
     parser.add_argument("--d", required=False, default='_results', type=str, help="Path to results folder -- should be`_results` followed by name.")
     parser.add_argument("--batch_size", default=256, required=False, type=int, help="Batch size -- defaults to 256 otherwise.")
     parser.add_argument("--dim", default=64, required=False, type=int, help="Number of hidden dimensions.")
@@ -133,24 +139,63 @@ def parse_duneproj_args():
     parser.add_argument("--max_iter", default = 1000, required=False, type=int, help="Maximum number of training iterations.")
     parser.add_argument("--log_every", default = 10, required=False, type=int, help="Number of iterations to log acc, ctxs and.")
     parser.add_argument("--in_dim", default=3, required=False, type=int, help="Number of input dimensions -- might change depending on task (cued vs uncued).")
-    return parser.parse_args()
+    parser.add_argument("--simulate", action="store_true", help="If provided, run in simulation mode.")
+    parser.add_argument("--reuse", default=None, required=False, type=str, help="Whether or not to use a previous configuration.")
+    parser.add_argument("--o", required=False, default=None, type=str, help="Path to simulation results folder -- followed by name.")
+    return parser.parse_args(remaining_argv)
 
-# main script function
-if __name__ == "__main__":
-    dune_args = parse_duneproj_args()
+# parse arguments that we do not want to add to dune project run
+def parse_script_args():
+    parser = argparse.ArgumentParser(description="Parse command arguments")
+    parser.add_argument("--no-wandb", dest="use_wandb", action="store_false", help="Disable logging to W&B.")
+    parser.set_defaults(use_wandb=True)
+    return parser.parse_known_args()
+
+# run training
+def define_training(dune_args):
     results_folder = dune_args.d
     folder_path = make_folder_unique(results_folder)
     # change dune arguments to new folder path
+    project = 'src/train.exe'
     dune_args.d = folder_path
-    print(folder_path)
-    # add run ids
     dune_args.run_id = os.path.basename(folder_path)
+    return folder_path, project, dune_args
+
+# run simulation
+def define_simulation(dune_args):
+    results_folder = dune_args.d
+    simulation_path = make_folder_unique(base_folder=results_folder+'/_simulation')
+    project = 'exp/exp.exe'
+    dune_args.o = simulation_path
+    dune_args.run_id = os.path.basename(simulation_path)
+    return simulation_path, project, dune_args
+
+# type of run: training or simulation
+def run_type(dune_args):
+    if dune_args.simulate == True:
+        print('Starting simulation ...')
+        folder_path, project, dune_args = define_simulation(dune_args)
+    else:
+        print('Started training ...')
+        folder_path, project, dune_args = define_training(dune_args)
+    return folder_path, project, dune_args
+
+# main script function
+if __name__ == "__main__":
+    (script_args, remaining_argv) = parse_script_args()
+    dune_args = parse_duneproj_args(remaining_argv)
+    folder_path, project, dune_args = run_type(dune_args)
     save_to_json(dune_args, folder_path)
-    
+
     # log run into wandb
-    run = use_wandb(dune_args, folder_path)
+    if script_args.use_wandb:
+        run = use_wandb(dune_args, folder_path)
+    else:
+        run = None
+    
+    # run project
     try:
-        run_dune_project(dune_args, run=run)
+        run_dune_project(dune_args, run, project)
     except KeyboardInterrupt:
         print("Run interrupted by user (Ctrl+C).")
     finally:

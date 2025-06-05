@@ -5,6 +5,7 @@ import os
 from typing import Union
 from argparse import Namespace
 import wandb
+import signal
 from .custom_metrics import get_metrics_results
 from .utils import get_parent_dir, save_to_json, make_folder_unique, clean_line, make_folder
 
@@ -42,17 +43,24 @@ def run_dune_project(args: Union[Namespace, dict], run=None, project='src/train.
             stderr=subprocess.STDOUT,
             text=True,
             bufsize=1,
-            universal_newlines=True
+            universal_newlines=True,
+            preexec_fn=os.setsid
         ) as proc:
-            for line in proc.stdout:
-                # print to command window
-                print(line, end='')
-                # every time a new loss is computed, complementary files are saved
-                if run is not None:
-                    # TODO: Add this as summary metrics or sth perhaps later
-                    #run.log({"ocaml_output": line.strip()})
-                    wandb_log_train_metrics(run, line)                    
-            proc.wait()
+            try:
+                for line in proc.stdout:
+                    # print to command window
+                    print(line, end='')
+                    # every time a new loss is computed, complementary files are saved
+                    if run is not None:
+                        # TODO: Add this as summary metrics or sth perhaps later
+                        #run.log({"ocaml_output": line.strip()})
+                        wandb_log_train_metrics(run, line)      
+            except KeyboardInterrupt:
+                # forward to ocaml group so its handler can save weights
+                os.killpg(os.getpgid(proc.pid), signal.SIGINT)  
+                raise
+            finally:          
+                proc.wait()
     except subprocess.CalledProcessError as e:
         print(f"Command failed: {e}")
 

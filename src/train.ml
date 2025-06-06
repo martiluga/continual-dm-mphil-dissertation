@@ -10,20 +10,24 @@ module Sys = Stdlib.Sys
 
 (* TODO: Make this all cleaner so all input arguments are in the same place *)
 (* note: directory has to be created before code is ran ! *)
-let in_dir = Cmdargs.in_dir "-d"
 
-(*returns the tensor value but without tracking the gradients*)
-let primal_detach (x, _) = Tensor.detach x
+type version =
+  [ `cued_change
+  | `cued_ctx
+  | `uncued
+  | `cued_ctx_onehot
+  ]
 
-let _ =
-  match Cmdargs.get_string "-reuse" with
-  | None -> Bos.Cmd.(v "rm" % "-f" % in_dir file) |> Bos.OS.Cmd.run |> ignore
-  | Some _ -> ()
+module C = Task.Context_transitions
 
-let to_ba = Tensor.to_bigarray ~kind:base.ba_kind
+type task =
+  | Unstructured of C.Unstructured.params
+  | Savings
+  | BoilingFrog of C.BoilingFrog.params
+  | Recovery of C.Recovery.params
 
 (* Convert the string into our internal variant type. *)
-let version : [ `cued_change | `cued_ctx | `uncued | `cued_ctx_onehot ] =
+let version : version =
   match version_flag with
   | "cued_change" -> `cued_change
   | "cued_ctx" -> `cued_ctx
@@ -35,6 +39,27 @@ let version : [ `cued_change | `cued_ctx | `uncued | `cued_ctx_onehot ] =
       (Printf.sprintf
          "Invalid -version “%s”; must be one of: cued_change, cued_ctx, uncued."
          version_flag)
+
+let task : task =
+  match task_flag with
+  | "unstructured" -> Unstructured { n_ctxs; stickiness; stay_at_least }
+  | "savings" -> Savings
+  | "boilingfrog" -> BoilingFrog { angle_step; steps_max }
+  | "recovery" -> Recovery { tev; tneg }
+  | other ->
+    failwith
+      (Printf.sprintf
+         "Unknown -ctx flag “%s”. Must be one of: unstructured, savings, boilingfrog, \
+          recovery"
+         other)
+
+(*returns the tensor value but without tracking the gradients*)
+let primal_detach (x, _) = Tensor.detach x
+
+let _ =
+  match Cmdargs.get_string "-reuse" with
+  | None -> Bos.Cmd.(v "rm" % "-f" % in_dir file) |> Bos.OS.Cmd.run |> ignore
+  | Some _ -> ()
 
 (* configuration of the SOFO optimizer *)
 let config =
@@ -55,6 +80,8 @@ let config =
       ; momentum = None
       }
 
+let to_ba = Tensor.to_bigarray ~kind:base.ba_kind
+
 (* instantiate the RNN module *)
 module R = Rnn.Vanilla.Make (struct
     let dim = dim
@@ -63,16 +90,6 @@ module R = Rnn.Vanilla.Make (struct
     let fb_dim = fb_dim
     let seed = seed
   end)
-
-module C = Task.Context_transitions.Unstructured
-(* change to unstructured for other types *)
-
-(* for savings task *)
-(*let ctx_params = ()*)
-
-(* for unstructured task *)
-(* C.{ n_ctxs; stickiness; stay_at_least } *)
-let ctx_params = C.{ n_ctxs; stickiness; stay_at_least }
 
 (* SOFO wrapper *)
 module M = struct
@@ -83,14 +100,6 @@ module M = struct
   type args = unit
 
   let times = List.range 0 t_max
-
-  type version =
-    [ `cued_change
-    | `cued_ctx
-    | `uncued
-    | `cued_ctx_onehot
-    ]
-
   let ones_tensor size = Tensor.ones ~kind:base.kind ~device:base.device [ size; 1 ]
   let zeros_tensor size = Tensor.zeros ~kind:base.kind ~device:base.device [ size; 1 ]
 
@@ -104,12 +113,20 @@ module M = struct
     |> Tensor.slice ~dim:0 ~start:(Some t) ~end_:(Some Int.(t + 1)) ~step:1
     |> Tensor.reshape ~shape
 
-  (*ref is a special type of mutable cell that can hold and update a value*)
-  let current_acc = ref 0.
-
   (*used to convert any tensor to int32 format*)
   let to_int_tensor =
     Tensor.(to_dtype ~non_blocking:false ~copy:true ~dtype:Torch_core.Kind.(T i32))
+
+  (* sample speciic context transition *)
+  let sample_transition ~which ~coherence ~t_max =
+    match which with
+    | Unstructured params -> C.Unstructured.sample ~params ~coherence ~t_max
+    | Savings -> C.Savings.sample ~params:() ~coherence ~t_max
+    | BoilingFrog params -> C.BoilingFrog.sample ~params ~coherence ~t_max
+    | Recovery params -> C.Recovery.sample ~params ~coherence ~t_max
+
+  (*ref is a special type of mutable cell that can hold and update a value*)
+  let current_acc = ref 0.
 
   (* custom forward-differentiation thorugh log_sigmoid *)
   let log_sigmoid (u, du) =
@@ -122,7 +139,15 @@ module M = struct
     in
     y, dy
 
-  let one_step ~prms ~(version : version) ~data ~state ~feedback ~simulate t =
+  let one_step
+        ~prms
+        ~(version : version)
+        ~data
+        ~state
+        ~(feedback : Maths.t option)
+        ~simulate
+        t
+    =
     let open Task in
     let open Maths in
     (*extracts size of hidden state h*)
@@ -194,20 +219,42 @@ module M = struct
       let logits_ = primal_detach logits in
       let choices = Tensor.(f 0.5 * (f 1. + sign logits_)) |> to_int_tensor in
       let labels = Tensor.detach label |> to_int_tensor in
-      let reward =
-        (*computes reward by comparing element-wise the choices and the labels*)
+      let equivalence =
         Tensor.(eq_tensor choices labels)
         |> Tensor.to_dtype ~dtype:base.kind ~non_blocking:true ~copy:true
         |> const
       in
-      reward, (movement, logits)
+      let reward =
+        if simulate
+        then (
+          (* extract the single scalar in ctx_now: *)
+          let ctx = Owl.Dense.Matrix.Generic.get data.ctxs.ids t 0 in
+          if ctx = -1
+          then None
+          else
+            (* computes reward by comparing element-wise the choices and the labels *)
+            Some equivalence)
+        else
+          (* fallback reward when not simulating *)
+          Some equivalence
+      in
+      reward, (movement, logits, equivalence)
     in
     (* update the state of the RNN (which includes running some reward-based plasticity on some of its own weights *)
     (*feedback from previous timestep is fed into current update, and new feedback is returned*)
     let return =
       R.update ~prms ~feedback ~stimulus:(const cued_stimulus) ~reward_fun state
     in
-    let feedback = return.reward in
+    let feedback =
+      if simulate
+      then (
+        (* extract the single scalar in ctx_now: *)
+        let ctx = Owl.Dense.Matrix.Generic.get data.ctxs.ids t 0 in
+        if ctx <> -1 then return.reward else None)
+      else
+        (* not simulating - always return Some reward *)
+        return.reward
+    in
     return, label, feedback
 
   let loss_and_ggn ~(prms : P.M.t) data =
@@ -229,7 +276,7 @@ module M = struct
             one_step ~prms ~version ~data ~state ~feedback ~simulate t
           in
           (* collateral info contained movement and logits *)
-          let _, logits = return.collateral_info in
+          let _, logits, equivalence = return.collateral_info in
           let loss =
             (* add the current cross-entropy loss to the loss accumulator *)
             loss
@@ -239,7 +286,7 @@ module M = struct
             + (f reg * sum_dim ~keepdim:true ~dim:(Some [ 1 ]) (sqr return.output))
           in
           (*computes mean value of reward and extracts single scalar float from tensor*)
-          let acc = Tensor.mean (primal_detach return.reward) |> Tensor.to_float0_exn in
+          let acc = Tensor.mean (primal_detach equivalence) |> Tensor.to_float0_exn in
           (*computing exponential moving average*)
           (current_acc := Float.((0.1 * acc) + (0.9 * !current_acc)));
           let ggn =
@@ -268,7 +315,7 @@ module M = struct
               Stdio.print_endline "error in GGN!";
               ggn
           in
-          return.state, Some feedback, loss, ggn)
+          return.state, feedback, loss, ggn)
     in
     let loss = squeeze ~dim:1 loss / f Float.(of_int t_max) in
     loss, Tensor.(primal ggn / f Float.(of_int batch_size * of_int t_max))
@@ -292,17 +339,19 @@ module M = struct
     let open Maths in
     let batch_size = List.nth_exn (Tensor.shape data.stimuli) 1 in
     let state = R.init_state { batch_size } prms in
-    let _, _, accs, baselines, acts =
-      let simulate = true in
+    let simulate = true in
+    let _, _, accs, baselines, acts, movs =
       List.fold
         times
-        ~init:(state, None, [], [], [])
-        ~f:(fun (state, feedback, accs, baselines, acts) t ->
+        ~init:(state, None, [], [], [], [])
+        ~f:(fun (state, feedback, accs, baselines, acts, movs) t ->
           Stdlib.Gc.major ();
           let return, _, feedback =
             one_step ~prms ~version ~data ~state ~feedback ~simulate t
           in
-          let acc = Tensor.mean (primal_detach return.reward) |> Tensor.to_float0_exn in
+          let movement, _, equivalence = return.collateral_info in
+          let coord_movement = primal (reshape movement ~shape:[ -1; batch_size ]) in
+          let acc = Tensor.mean (primal_detach equivalence) |> Tensor.to_float0_exn in
           let baseline = primal (reshape return.baseline ~shape:[ 1; batch_size ]) in
           let act =
             primal
@@ -310,7 +359,12 @@ module M = struct
                  (slice return.state.h ~dim:0 ~step:1 ~start:(Some 0) ~end_:(Some 1))
                  ~shape:[ 1; -1 ])
           in
-          return.state, Some feedback, acc :: accs, baseline :: baselines, act :: acts)
+          ( return.state
+          , feedback
+          , acc :: accs
+          , baseline :: baselines
+          , act :: acts
+          , coord_movement :: movs ))
     in
     let accs = List.rev accs |> Array.of_list |> fun x -> Mat.(of_array x (-1) 1) in
     let baselines =
@@ -321,7 +375,10 @@ module M = struct
     let acts =
       List.rev acts |> Tensor.concatenate ~dim:0 |> Tensor.to_bigarray ~kind:base.ba_kind
     in
-    accs, baselines, acts
+    let movs =
+      List.rev movs |> Tensor.concatenate ~dim:0 |> Tensor.to_bigarray ~kind:base.ba_kind
+    in
+    accs, baselines, acts, movs
 end
 
 let latest_state = ref None
@@ -337,7 +394,9 @@ let optimise ~max_iter =
       try
         (* generate task data for the whole batch *)
         let data =
-          let ctxs = C.sample ~params:ctx_params ~coherence:(`random batch_size) ~t_max in
+          let ctxs =
+            M.sample_transition ~which:task ~coherence:(`random batch_size) ~t_max
+          in
           Owl.Dense.Matrix.Generic.save_txt ~out:(in_dir "ctxs_all") ctxs.ids;
           Task.episodes ~ctxs batch_size
         in
@@ -363,12 +422,12 @@ let optimise ~max_iter =
           (* save an example run with coherent context switches so we can see how well
              the network learns within-episode as meta-training progresses *)
           let data =
-            let ctxs = C.sample ~params:ctx_params ~coherence:`coherent ~t_max in
+            let ctxs = M.sample_transition ~which:task ~coherence:`coherent ~t_max in
             Task.episodes ~ctxs batch_size
           in
           Owl.Dense.Matrix.Generic.save_txt ~out:(in_dir "ctxs") data.ctxs.ids;
           let prms = M.P.map prms ~f:Maths.const in
-          let accs, vs, acts = M.simulate ~prms data in
+          let accs, vs, acts, movs = M.simulate ~prms data in
           Mat.(save_txt ~out:(in_dir "acc") accs);
           Mat.(save_txt ~out:(in_dir "acts") acts);
           Mat.(save_txt ~out:(in_dir "vs") vs));

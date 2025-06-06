@@ -150,6 +150,11 @@ def parse_duneproj_args(remaining_argv):
     parser.add_argument("--simulate", action="store_true", help="If provided, run in simulation mode.")
     parser.add_argument("--reuse", default=None, required=False, type=str, help="Whether or not to use a previous configuration.")
     parser.add_argument("--o", required=False, default=None, type=str, help="Path to simulation results folder -- followed by name.")
+    parser.add_argument("--task_flag", required=False, default="unstructured", type=str, help="Type of task to be ran: unstructured, boiling frog, savings or recovery.")
+    parser.add_argument("--tev", required=False, default=None, type=int, help="Time of evoked stimulus.")
+    parser.add_argument("--tneg", required=False, default=None, type=int, help="Time of negative stimulus.")
+    parser.add_argument("--angle_step", required=False, default=None, type=float, help="Angular step to be taken per trial timestep.")
+    parser.add_argument("--steps_max", required=False, default=None, type=int, help="Number of steps to be during gradual effect.")
     return parser.parse_args(remaining_argv)
 
 # parse arguments that we do not want to add to dune project run

@@ -19,3 +19,8 @@ let fb_dim = Cmdargs.(get_int "-fb_dim" |> default 1)
 
 (* Always setting simulate to true here !*)
 let simulate = Cmdargs.(get_bool "-simulate" |> default true)
+let task_flag = Cmdargs.(get_string "-task_flag" |> default "unstructured")
+let tev = Cmdargs.(get_int "-tev")
+let tneg = Cmdargs.(get_int "-tneg" |> default 400)
+let angle_step = Cmdargs.(get_float "-angle_step" |> default 1.0)
+let steps_max = Cmdargs.(get_int "-steps_max" |> default 90)

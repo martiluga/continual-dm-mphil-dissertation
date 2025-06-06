@@ -1,5 +1,6 @@
 open Base
 
+let in_dir = Cmdargs.in_dir "-d"
 let file = "info" (*info will be the default file saved for logging*)
 let batch_size = Cmdargs.(get_int "-batch_size" |> default 256)
 let dim = Cmdargs.(get_int "-dim" |> default 64)
@@ -18,4 +19,11 @@ let fb_dim = Cmdargs.(get_int "-fb_dim" |> default 1)
 let lr_sofo = Cmdargs.(get_float "-lr_sofo" |> default 0.0001)
 let max_iter = Cmdargs.(get_int "-max_iter" |> default 1000)
 let log_every = Cmdargs.(get_int "-log_every" |> default 10)
-let simulate = Cmdargs.(get_bool "-simulate" |> default true)
+
+(* simulation is set to false here !*)
+let simulate = Cmdargs.(get_bool "-simulate" |> default false)
+let task_flag = Cmdargs.(get_string "-task_flag" |> default "unstructured")
+let tev = Cmdargs.(get_int "-tev")
+let tneg = Cmdargs.(get_int "-tneg" |> default 400)
+let angle_step = Cmdargs.(get_float "-angle_step" |> default 1.0)
+let steps_max = Cmdargs.(get_int "-steps_max" |> default 90)

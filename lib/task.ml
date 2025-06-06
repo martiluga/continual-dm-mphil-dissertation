@@ -41,6 +41,7 @@ let get_batch ~coherence =
 
 module Context_transitions = struct
   (* Completely random, unstructured, discrete context transitions *)
+
   module Unstructured = struct
     type params =
       { n_ctxs : int
@@ -122,10 +123,10 @@ module Context_transitions = struct
 
   (* boiling frog with half turn (pi) in output *)
   module BoilingFrog = struct
-    type params = unit
-
-    let angle_step = 1.0
-    let steps_max = 90
+    type params =
+      { angle_step : float (* defines by how much it increases *)
+      ; steps_max : int (* defines length of the gradual transition *)
+      }
 
     (* Generate a random float in 0 to 360 *)
     let random_angle () = Random.int 360
@@ -137,17 +138,16 @@ module Context_transitions = struct
     (*batch size is a positional input, while others are labeled inputs*)
     (*labeled must be called by the name, positional must go at the end and order must be respected*)
     (*all inputs are required too*)
-    let sample ~params:() ~coherence ~t_max =
+    let sample ~params ~coherence ~t_max =
       let batch_size =
         match coherence with
         | `coherent -> 1
         | `random bs -> bs
       in
       (* change this accordingly *)
-      (* TODO put this as input later !*)
       let init_angle = random_angle () in
       (* increase one degree at a time *)
-      let ctx_length = (t_max - steps_max) / 2 in
+      let ctx_length = (t_max - params.steps_max) / 2 in
       let n_ctxs = ctx_length + 1 in
       let starts = Array.init batch_size ~f:(fun _ -> 0) in
       let ctxs = Owl.Dense.Matrix.Generic.create Bigarray.int t_max batch_size 0 in
@@ -156,14 +156,12 @@ module Context_transitions = struct
         for i = 0 to batch_size - 1 do
           (* get remainder of start + phase *)
           let c =
-            if t < ctx_length || t > ctx_length + steps_max
+            if t < ctx_length || t > ctx_length + params.steps_max
             then 0
             else starts.(i) + t - ctx_length
           in
-          let angle_deg = Float.((of_int c * angle_step) + of_int init_angle) in
-          (*Convenience.print [%message (angle_deg : int)];*)
+          let angle_deg = Float.((of_int c * params.angle_step) + of_int init_angle) in
           let x, y = coords_of_angle (convert_deg_to_rad angle_deg) in
-          Convenience.print [%message (x : float) (y : float) (angle_deg : float)];
           Owl.Dense.Matrix.Generic.set ctxs t i c;
           Arr.set out_boundaries [| i; c; 0 |] x;
           Arr.set out_boundaries [| i; c; 1 |] y

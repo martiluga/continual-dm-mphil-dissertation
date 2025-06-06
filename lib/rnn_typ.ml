@@ -17,7 +17,7 @@ module type T = sig
     :  prms:P.M.t
     -> feedback:feedback
     -> stimulus:stimulus
-    -> reward_fun:(Maths.t -> Maths.t * (Maths.t * Maths.t))
+    -> reward_fun:(Maths.t -> Maths.t option * (Maths.t * Maths.t * Maths.t))
     -> Maths.t state
     -> Maths.t return
 

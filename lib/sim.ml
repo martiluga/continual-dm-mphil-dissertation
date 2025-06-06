@@ -1,180 +1,283 @@
-open Typ
-open Base
+(* open Base
 open Torch
+open Forward_torch
+open Lib
+open Typ
+open Sofo
+module A = Owl.Dense.Matrix.Generic
+module Sys = Stdlib.Sys
 
-(*ctxs can be of kind either coherent OR random*)
-type ctxs_kind =
-  | Coherent
-  | Random
+(* TODO: Make this all cleaner so all input arguments are in the same place *)
+(* note: directory has to be created before code is ran ! *)
 
-(* TODO: Change this later so it is specific to exp !*)
-type task_version =
-  | Cued
-  | Uncued
+(*returns the tensor value but without tracking the gradients*)
+let primal_detach (x, _) = Tensor.detach x
 
-(*defining type and variable names of our input data*)
-type data =
-  { stimuli : Tensor.t
-  ; channels : Tensor.t
-  ; in_boundaries : Tensor.t
-  ; out_boundaries : Tensor.t
-  ; active_in_boundaries : Tensor.t
-  ; active_out_boundaries : Tensor.t
-    (*this just defines a matrix with elements of type ctx_kind*)
-  ; ctxs : (int, Bigarray.int_elt) Owl_dense_matrix.Generic.t * ctxs_kind
-  }
+type version =
+  [ `cued_change
+  | `cued_ctx
+  | `uncued
+  | `cued_ctx_onehot
+  ]
 
-let seed_everything seed =
-  Random.init seed;
-  Torch_core.Wrapper.manual_seed seed;
-  Owl_stats_prng.sfmt_seed seed;
-  Owl_stats_prng.ziggurat_init ()
+module C = Task.Context_transitions
 
-(*this is just a functor module that defines the device and number of contexts*)
-(*open enables us to use device and n_ctxs directly without having to access X*)
-module Make (X : sig
-    val device : Device.t
-    val n_ctxs : int
+type task =
+  | Unstructured of C.Unstructured.params
+  | Savings
+  | BoilingFrog of C.BoilingFrog.params
+  | Recovery of C.Recovery.params
 
-    (*TODO: change this later so this version is specific to exp !*)
-    val version : task_version
-    val seed : int
-  end) =
-struct
-  open X
+(* Convert the string into our internal variant type. *)
+let version : version =
+  match version_flag with
+  | "cued_change" -> `cued_change
+  | "cued_ctx" -> `cued_ctx
+  | "uncued" -> `uncued
+  | "cued_ctx_onehot" ->
+    `cued_ctx_onehot (* this version contains one-hot encoding of the context *)
+  | _ ->
+    invalid_arg
+      (Printf.sprintf
+         "Invalid -version “%s”; must be one of: cued_change, cued_ctx, uncued."
+         version_flag)
 
-  (* set a seed to compare runs *)
-  let () = seed_everything seed
+let task : task =
+  match task_flag with
+  | "unstructured" -> Unstructured { n_ctxs; stickiness; stay_at_least }
+  | "savings" -> Savings
+  | "boilingfrog" -> BoilingFrog { angle_step; steps_max }
+  | "recovery" -> Recovery { tev; tneg }
+  | other ->
+    failwith
+      (Printf.sprintf
+         "Unknown -ctx flag “%s”. Must be one of: unstructured, savings, boilingfrog, \
+          recovery"
+         other)
 
-  (*function that tries to avoid sampling a context x*)
-  (*chooses y recursively and randomly until a value different from x is picked*)
-  let rec draw ~rejecting:x =
-    let y = Random.int n_ctxs in
-    if Int.(y = x) then draw ~rejecting:x else y
+let to_ba = Tensor.to_bigarray ~kind:base.ba_kind
+let () = Convenience.print [%message (version_flag : string)]
 
-  (*takes an argument s which is expected to be a list of integers*)
-  let random_on_circle s =
-    let s = Array.of_list s in
-    (*each entry of s will be a vector of 2 dimensions, i.e., x and y coordinates in a circle; that is what we are doing with appending*)
-    (*we are creating random (x,y) entries for the array*)
-    let z = Arr.(gaussian (Array.append s [| 2 |])) in
-    Arr.(z / l2norm ~axis:2 z)
-  (*we normalize along the last dimension jsut added in order to have vectors along the unit circle*)
+(* instantiate the RNN module *)
+module R = Rnn.Vanilla.Make (struct
+    let dim = dim
+    let in_dim = in_dim (* extended one dimension to include contextual cue *)
+    let out_dim = out_dim
+    let fb_dim = fb_dim
+    let seed = seed
+  end)
 
-  (*batch size is a positional input, while others are labeled inputs*)
-  (*labeled must be called by the name, positional must go at the end and order must be respected*)
-  (*all inputs are required too*)
-  let sample_ctxs ~kind ~stickiness ~stay_at_least ~t_max batch_size =
-    (*if kind of context is coherent then output true, else false bc it is random, as defined above*)
-    (*first define the elements coh, current, refr and ctxs*)
-    let coh =
-      match kind with
-      | Coherent -> true
-      | _ -> false
+(* SOFO wrapper *)
+module M = struct
+  (* type of parameters we're optimising *)
+  module P = R.P
+
+  let times = List.range 0 t_max
+  let ones_tensor size = Tensor.ones ~kind:base.kind ~device:base.device [ size; 1 ]
+  let zeros_tensor size = Tensor.zeros ~kind:base.kind ~device:base.device [ size; 1 ]
+
+  let compute_change ~ctx_prev ~ctx_now =
+    let diff = Tensor.ne_tensor ctx_prev ctx_now in
+    Tensor.to_dtype ~dtype:(Tensor.kind ctx_prev) ~non_blocking:true ~copy:true diff
+
+  (*slice tensor x at time t along dimension 0 and return it in the specified shape we want*)
+  let at_time t ~shape x =
+    x
+    |> Tensor.slice ~dim:0 ~start:(Some t) ~end_:(Some Int.(t + 1)) ~step:1
+    |> Tensor.reshape ~shape
+
+  (*used to convert any tensor to int32 format*)
+  let to_int_tensor =
+    Tensor.(to_dtype ~non_blocking:false ~copy:true ~dtype:Torch_core.Kind.(T i32))
+
+  (* sample speciic context transition *)
+  let sample_transition ~which ~coherence ~t_max =
+    match which with
+    | Unstructured params -> C.Unstructured.sample ~params ~coherence ~t_max
+    | Savings -> C.Savings.sample ~params:() ~coherence ~t_max
+    | BoilingFrog params -> C.BoilingFrog.sample ~params ~coherence ~t_max
+    | Recovery params -> C.Recovery.sample ~params ~coherence ~t_max
+
+  let one_step
+        ~prms
+        ~(version : version)
+        ~data
+        ~state
+        ~(feedback : Maths.t option)
+        ~simulate
+        t
+    =
+    let open Task in
+    let open Maths in
+    (*extracts size of hidden state h*)
+    let batch_size = List.hd_exn (shape state.Rnn.Vanilla.h) in
+    let stimulus = data.stimuli |> at_time t ~shape:[ batch_size; 2 ] in
+    let channel = data.channels |> at_time t ~shape:[ batch_size; 2 ] in
+    let in_boundary = data.active_in_boundaries |> at_time t ~shape:[ batch_size; 2 ] in
+    let out_boundary = data.active_out_boundaries |> at_time t ~shape:[ batch_size; 2 ] in
+    (* now modify label and stimulus accordingly *)
+    (* ----------------- from here on starts the cued task logic ----------------- *)
+    let ctx_size = if simulate then 1 else batch_size in
+    let ctx_now =
+      Tensor.of_bigarray ~device:base.device data.ctxs.ids
+      |> at_time t ~shape:[ ctx_size; 1 ]
     in
-    (*if coherent then the entire batch shares one context, else, each sample in the batch has own ctxt*)
-    (*Array.init n ~f creates an array of length n where each element is generated by the function f*)
-    (*make an array of length 1 or batch_size, where each element is a random integer from 0 to n_ctxs - 1*)
-    (*keeps track of contexts used in the batch*)
-    let current =
-      Array.init (if coh then 1 else batch_size) ~f:(fun _ -> Random.int n_ctxs)
-    in
-    (*this creates an array of length of either 1 or batch size filled with 0s*)
-    (*refr tracks how long current context has been active for*)
-    let refr = Array.create ~len:(if coh then 1 else batch_size) 0 in
-    (*creates matrix of contexts filled of 0s for each trial in the episode generated until t_max (duration of the episode)*)
-    let ctxs =
-      (*creates a matrix of type int, with t_max rows and either 1 or batch_size columns, filled with 0s*)
-      Owl.Dense.Matrix.Generic.create Bigarray.int t_max (if coh then 1 else batch_size) 0
-    in
-    (*for each trial in the episode*)
-    for t = 0 to t_max - 1 do
-      (*for each sample in the batch*)
-      for i = 0 to batch_size - 1 do
-        (*if coh then columns size is one, and therefore access element 0; else, access ith element which corresponds to batch size*)
-        let ii = if coh then 0 else i in
-        (*in matrix ctxs, set t_th row and ii_th column to random value at ii_th position (for batch) sampled from n_ctxs*)
-        Owl.Dense.Matrix.Generic.set ctxs t ii current.(ii);
-        (*adds a value of 1 to the ii_th sample in the batch to track how long the current context was active for in that batch*)
-        if not coh then refr.(ii) <- refr.(ii) + 1;
-        (*if we’re in Random mode, and the current context has been active long enough (> stay_at_least)*)
-        (*and a random check says it’s time to switch (based on stickiness), then switch to a new context that’s different from the current one*)
-        if
-          (not coh) && refr.(ii) > stay_at_least && Float.(Random.float 1. > stickiness)
-          (*we sample a random float between 0 and 1 and check if it is greater than stickiness*)
-        then (
-          refr.(ii) <- 0;
-          (*sample a context that is different from current*)
-          current.(ii) <- draw ~rejecting:current.(ii))
-      done;
-      (*since all batches share same context, we can track only for one at 0th position*)
-      (*same logic for switching bt contexts*)
-      if coh then refr.(0) <- refr.(0) + 1;
-      if coh && refr.(0) > stay_at_least && Float.(Random.float 1. > stickiness)
-      then (
-        refr.(0) <- 0;
-        current.(0) <- draw ~rejecting:current.(0))
-    done;
-    (*function returns a matrix showing the context at each time step for each batch sample*)
-    ctxs
-
-  (*function that generates a full data sample for a batch*)
-  let sample ~ctxs ~t_max ~version batch_size =
-    let ctxs, ctxs_kind = ctxs in
-    (* discover version of the task *)
-    let cued =
+    let cued_stimulus =
       match version with
-      | Cued -> true
-      | _ -> false
-    in
-    (*generate synthetic data - creates two t_max × batch_size × 2 arrays of random unit vectors*)
-    let stimuli = random_on_circle [ t_max; batch_size ] in
-    (* if task version is cued then add an extra dimension that incorporates context *)
-    let channels = random_on_circle [ t_max; batch_size ] in
-    let in_boundaries = random_on_circle [ batch_size; n_ctxs ] in
-    let out_boundaries = random_on_circle [ batch_size; n_ctxs ] in
-    (*active boundaries are initially filled w 0s*)
-    let active_in_boundaries = Arr.zeros [| t_max; batch_size; 2 |] in
-    let active_out_boundaries = Arr.zeros [| t_max; batch_size; 2 |] in
-    let cued_stimuli = Arr.zeros [| t_max; batch_size; 3 |] in
-    (*set active boundaries*)
-    for t = 0 to t_max - 1 do
-      for i = 0 to batch_size - 1 do
-        let ii =
-          (*again matching ctx_kind as 0 with coherent an sample number in batch size*)
-          match ctxs_kind with
-          | Coherent -> 0
-          | _ -> i
+      | `cued_ctx ->
+        Tensor.cat ~dim:1 [ stimulus; Tensor.(ctx_now * ones_tensor batch_size) ]
+      | `cued_change ->
+        let ctx_change =
+          if t > 0
+          then (
+            let ctx_prev =
+              Tensor.of_bigarray ~device:base.device data.ctxs.ids
+              |> at_time Int.(t - 1) ~shape:[ ctx_size; 1 ]
+            in
+            compute_change ~ctx_prev ~ctx_now)
+          else (* if t = 0 *)
+            ctx_now
         in
-        (*get context generated for that specific batch sample and timestep*)
-        let ctx = Owl.Dense.Matrix.Generic.get ctxs t ii in
-        (*look up that sample’s active input/output boundaries for the given context*)
-        (*make sure each context has its own randomly generated input and output boundary*)
-        let in_boundary = Mat.get_slice [ [ i ]; [ ctx ] ] in_boundaries in
-        let out_boundary = Mat.get_slice [ [ i ]; [ ctx ] ] out_boundaries in
-        (*works ! TODO: Make this into a cleaner function *)
-        let open Owl.Dense.Ndarray.Generic in
-        let x = get stimuli [| t; i; 0 |] in
-        set cued_stimuli [| t; i; 0 |] x;
-        let y = get stimuli [| t; i; 1 |] in
-        set cued_stimuli [| t; i; 1 |] y;
-        (* only if cued set to ctxs, else set to 0*)
-        let ctx_val = if cued then Float.of_int ctx else 0.0 in
-        set cued_stimuli [| t; i; 2 |] ctx_val;
-        (* printing *)
-        (*let cued_stimulus = Mat.get_slice [ [ t ]; [ i ] ] cued_stimuli in
-        Mat.print cued_stimulus;*)
-        Mat.(set_slice [ [ t ]; [ i ] ] active_in_boundaries in_boundary);
-        Mat.(set_slice [ [ t ]; [ i ] ] active_out_boundaries out_boundary)
-      done
-    done;
-    (*TODO: Change this part so it retrieves cued_stimuli*)
-    { stimuli = Tensor.of_bigarray ~device cued_stimuli
-    ; channels = Tensor.of_bigarray ~device channels
-    ; in_boundaries = Tensor.of_bigarray ~device in_boundaries
-    ; out_boundaries = Tensor.of_bigarray ~device out_boundaries
-    ; active_in_boundaries = Tensor.of_bigarray ~device active_in_boundaries
-    ; active_out_boundaries = Tensor.of_bigarray ~device active_out_boundaries
-    ; ctxs = ctxs, ctxs_kind
-    }
+        Tensor.cat ~dim:1 [ stimulus; Tensor.(ctx_change * ones_tensor batch_size) ]
+      | `cued_ctx_onehot ->
+        let ctx_flat = Tensor.squeeze ctx_now in
+        let raw_onehot = Tensor.one_hot ctx_flat ~num_classes:n_ctxs in
+        let onehot =
+          if ctx_size = 1
+          then Tensor.(raw_onehot * ones_tensor batch_size)
+          else raw_onehot
+        in
+        Tensor.cat ~dim:1 [ stimulus; onehot ]
+      | `uncued ->
+        let zeros = zeros_tensor batch_size in
+        Tensor.cat ~dim:1 [ stimulus; zeros ]
+    in
+    (* ----------------- finished cued task logic ----------------- *)
+    let label =
+      (*computes dot product between stimulus and in_boundary*)
+      (*ommiting last element of last dimension for labels*)
+      let z =
+        Tensor.einsum
+          ~equation:"mi,mi->m"
+          (* narrow down tensor in case it has 3D *)
+          [ stimulus; in_boundary ]
+          ~path:None
+      in
+      Tensor.(f 0.5 * (f 1. + sign z)) |> Tensor.reshape ~shape:[ batch_size; 1 ]
+    in
+    let reward_fun output =
+      (* constrain movement to the channel *)
+      let movement =
+        einsum [ const channel, "mj"; const channel, "mi"; output, "mi" ] "mj"
+      in
+      (* category vote is given by movement *)
+      let logits =
+        einsum [ const out_boundary, "mi"; movement, "mi" ] "m"
+        |> reshape ~shape:[ -1; 1 ]
+      in
+      let logits_ = primal_detach logits in
+      let choices = Tensor.(f 0.5 * (f 1. + sign logits_)) |> to_int_tensor in
+      let labels = Tensor.detach label |> to_int_tensor in
+      let equivalence =
+        Tensor.(eq_tensor choices labels)
+        |> Tensor.to_dtype ~dtype:base.kind ~non_blocking:true ~copy:true
+        |> const
+      in
+      let reward =
+        if simulate
+        then (
+          (* extract the single scalar in ctx_now: *)
+          let ctx = Owl.Dense.Matrix.Generic.get data.ctxs.ids t 0 in
+          if ctx = -1
+          then None
+          else
+            (* computes reward by comparing element-wise the choices and the labels *)
+            Some equivalence)
+        else
+          (* fallback reward when not simulating *)
+          Some equivalence
+      in
+      reward, (movement, logits, equivalence)
+    in
+    (* update the state of the RNN (which includes running some reward-based plasticity on some of its own weights *)
+    (*feedback from previous timestep is fed into current update, and new feedback is returned*)
+    let return =
+      R.update ~prms ~feedback ~stimulus:(const cued_stimulus) ~reward_fun state
+    in
+    let feedback =
+      if simulate
+      then (
+        (* extract the single scalar in ctx_now: *)
+        let ctx = Owl.Dense.Matrix.Generic.get data.ctxs.ids t 0 in
+        if ctx <> -1 then return.reward else None)
+      else
+        (* not simulating - always return Some reward *)
+        return.reward
+    in
+    return, label, feedback
+
+  (* this is what Martina will have to re-code in python *)
+  let simulate ~(prms : P.M.t) data =
+    let open Task in
+    let open Rnn in
+    let open Maths in
+    let batch_size = List.nth_exn (Tensor.shape data.stimuli) 1 in
+    let state = R.init_state { batch_size } prms in
+    let _, _, accs, baselines, acts, movs =
+      List.fold
+        times
+        ~init:(state, None, [], [], [], [])
+        ~f:(fun (state, feedback, accs, baselines, acts, movs) t ->
+          Stdlib.Gc.major ();
+          let return, _, feedback =
+            one_step ~prms ~version ~data ~state ~feedback ~simulate t
+          in
+          let movement, _, equivalence = return.collateral_info in
+          let coord_movement = primal (reshape movement ~shape:[ -1; batch_size ]) in
+          let acc = Tensor.mean (primal_detach equivalence) |> Tensor.to_float0_exn in
+          let baseline = primal (reshape return.baseline ~shape:[ 1; batch_size ]) in
+          let act =
+            primal
+              (reshape
+                 (slice return.state.h ~dim:0 ~step:1 ~start:(Some 0) ~end_:(Some 1))
+                 ~shape:[ 1; -1 ])
+          in
+          ( return.state
+          , feedback
+          , acc :: accs
+          , baseline :: baselines
+          , act :: acts
+          , coord_movement :: movs ))
+    in
+    let accs = List.rev accs |> Array.of_list |> fun x -> Mat.(of_array x (-1) 1) in
+    let baselines =
+      List.rev baselines
+      |> Tensor.concatenate ~dim:0
+      |> Tensor.to_bigarray ~kind:base.ba_kind
+    in
+    let acts =
+      List.rev acts |> Tensor.concatenate ~dim:0 |> Tensor.to_bigarray ~kind:base.ba_kind
+    in
+    let movs =
+      List.rev movs |> Tensor.concatenate ~dim:0 |> Tensor.to_bigarray ~kind:base.ba_kind
+    in
+    accs, baselines, acts, movs
 end
+
+let () =
+  let prms =
+    M.P.T.load ~device:base.device (in_dir (Printf.sprintf "trained_params.bin"))
+  in
+  (* save an example run with coherent context switches so we can see how well
+             the network learns within-episode as meta-training progresses *)
+  let data =
+    let ctxs = M.sample_transition ~which:task ~coherence:`coherent ~t_max in
+    Task.episodes ~ctxs batch_size
+  in
+  Owl.Dense.Matrix.Generic.save_txt ~out:(out_dir "ctxs") data.ctxs.ids;
+  let prms = M.P.map prms ~f:Maths.const in
+  let accs, vs, acts, movs = M.simulate ~prms data in
+  Mat.(save_txt ~out:(out_dir "acc") accs);
+  Mat.(save_txt ~out:(out_dir "acts") acts);
+  Mat.(save_txt ~out:(out_dir "vs") vs);
+  Mat.(save_txt ~out:(out_dir "movs") movs) *)

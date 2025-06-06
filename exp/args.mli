@@ -13,3 +13,8 @@ val n_ctxs : int
 val seed : int
 val version_flag : string
 val simulate : bool
+val task_flag : string
+val tev : int option
+val tneg : int
+val angle_step : float
+val steps_max : int

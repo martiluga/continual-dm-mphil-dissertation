@@ -1,3 +1,4 @@
+val in_dir : string -> string
 val file : string
 val batch_size : int
 val dim : int
@@ -15,3 +16,8 @@ val lr_sofo : float
 val max_iter : int
 val log_every : int
 val simulate : bool
+val task_flag : string
+val tev : int option
+val tneg : int
+val angle_step : float
+val steps_max : int

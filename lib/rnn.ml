@@ -40,9 +40,9 @@ module Vanilla = struct
   type 'a return =
     { state : 'a state
     ; output : 'a
-    ; reward : 'a
+    ; reward : 'a option
     ; baseline : 'a
-    ; collateral_info : 'a * 'a
+    ; collateral_info : 'a * 'a * 'a
     }
 
   type feedback = Maths.t option
@@ -146,7 +146,14 @@ module Vanilla = struct
         + einsum [ a, "mj"; prms.weights_baseline, "ji" ] "mi"
       in
       let reward, collateral_info = reward_fun output in
-      let dr = reward - baseline in
+      let dr =
+        match reward with
+        | Some a -> a - baseline
+        | None ->
+          let batch_size = List.hd_exn (Maths.shape baseline) in
+          Maths.const (constant 0. [ batch_size; out_dim ])
+      in
+      (*let dr = reward - baseline in*)
       let pre_learning_rates =
         let b = einsum [ ones_bs, "m"; prms.err_bias_pre, "i" ] "mi" in
         sigmoid (b + (a *@ prms.err_weights_pre))

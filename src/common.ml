@@ -178,9 +178,10 @@ module M = struct
     in
     let reward_fun output =
       (* constrain movement to the channel *)
-      let movement =
+      let raw_movement =
         einsum [ const channel, "mj"; const channel, "mi"; output, "mi" ] "mj"
       in
+      let movement = raw_movement / sqrt (sqr raw_movement) in
       (* category vote is given by movement *)
       let logits =
         einsum [ const out_boundary, "mi"; movement, "mi" ] "m"

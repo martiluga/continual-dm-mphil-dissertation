@@ -1,0 +1,27 @@
+open Base
+open Forward_torch
+open Lib
+open Typ
+open Args
+module A = Owl.Dense.Matrix.Generic
+module Sys = Stdlib.Sys
+open Common
+
+let run_simulation () =
+  let out_dir = Cmdargs.(in_dir "-o") in
+  let prms =
+    M.P.T.load ~device:base.device (in_dir (Printf.sprintf "trained_params.bin"))
+  in
+  (* save an example run with coherent context switches so we can see how well
+             the network learns within-episode as meta-training progresses *)
+  let data =
+    let ctxs = M.sample_transition ~which:task ~coherence:`coherent ~t_max in
+    Task.episodes ~ctxs batch_size
+  in
+  Owl.Dense.Matrix.Generic.save_txt ~out:(out_dir "ctxs") data.ctxs.ids;
+  let prms = M.P.map prms ~f:Maths.const in
+  let accs, vs, acts, movs = M.simulate ~prms data in
+  Mat.(save_txt ~out:(out_dir "acc") accs);
+  Mat.(save_txt ~out:(out_dir "acts") acts);
+  Mat.(save_txt ~out:(out_dir "vs") vs);
+  Mat.(save_txt ~out:(out_dir "movs") movs)

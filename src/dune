@@ -1,6 +1,6 @@
 (executable
- (name train)
- (modules train args)
+ (name run)
+ (modules run args common sim train)
  (libraries cmdargs bos lib)
  (preprocess
   (pps ppx_sexp_message ppx-forward-torch)))

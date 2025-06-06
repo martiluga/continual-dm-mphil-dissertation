@@ -1,17 +1,11 @@
-(* open Base
+open Base
 open Torch
 open Forward_torch
 open Lib
 open Typ
-open Sofo
+open Args
 module A = Owl.Dense.Matrix.Generic
 module Sys = Stdlib.Sys
-
-(* TODO: Make this all cleaner so all input arguments are in the same place *)
-(* note: directory has to be created before code is ran ! *)
-
-(*returns the tensor value but without tracking the gradients*)
-let primal_detach (x, _) = Tensor.detach x
 
 type version =
   [ `cued_change
@@ -28,7 +22,6 @@ type task =
   | BoilingFrog of C.BoilingFrog.params
   | Recovery of C.Recovery.params
 
-(* Convert the string into our internal variant type. *)
 let version : version =
   match version_flag with
   | "cued_change" -> `cued_change
@@ -55,13 +48,14 @@ let task : task =
           recovery"
          other)
 
+(*returns the tensor value but without tracking the gradients*)
+let primal_detach (x, _) = Tensor.detach x
 let to_ba = Tensor.to_bigarray ~kind:base.ba_kind
-let () = Convenience.print [%message (version_flag : string)]
 
 (* instantiate the RNN module *)
 module R = Rnn.Vanilla.Make (struct
     let dim = dim
-    let in_dim = in_dim (* extended one dimension to include contextual cue *)
+    let in_dim = in_dim (* adding one bc inputs are 3D if cued *)
     let out_dim = out_dim
     let fb_dim = fb_dim
     let seed = seed
@@ -71,6 +65,9 @@ module R = Rnn.Vanilla.Make (struct
 module M = struct
   (* type of parameters we're optimising *)
   module P = R.P
+
+  type data = Task.data
+  type args = unit
 
   let times = List.range 0 t_max
   let ones_tensor size = Tensor.ones ~kind:base.kind ~device:base.device [ size; 1 ]
@@ -97,6 +94,20 @@ module M = struct
     | Savings -> C.Savings.sample ~params:() ~coherence ~t_max
     | BoilingFrog params -> C.BoilingFrog.sample ~params ~coherence ~t_max
     | Recovery params -> C.Recovery.sample ~params ~coherence ~t_max
+
+  (*ref is a special type of mutable cell that can hold and update a value*)
+  let current_acc = ref 0.
+
+  (* custom forward-differentiation thorugh log_sigmoid *)
+  let log_sigmoid (u, du) =
+    let y = Tensor.log_sigmoid u in
+    let dy =
+      let f du = Tensor.(du * (f 1. - sigmoid u)) in
+      Option.map du ~f:(function
+        | Maths.Direct dx -> Maths.Direct (f dx)
+        | Maths.Lazy dx -> Maths.Direct (f (dx ())))
+    in
+    y, dy
 
   let one_step
         ~prms
@@ -216,6 +227,81 @@ module M = struct
     in
     return, label, feedback
 
+  let loss_and_ggn ~(prms : P.M.t) data =
+    let open Task in
+    let open Maths in
+    (*function that retrieves the element at index 1 of the shape list*)
+    (*essentially it retrieves batch size*)
+    let batch_size = List.nth_exn (Tensor.shape data.stimuli) 1 in
+    let state = R.init_state { batch_size } prms in
+    let simulate = false in
+    let _, _, loss, ggn =
+      List.fold
+        times
+        ~init:(state, None, f 0., f 0.)
+        ~f:(fun (state, feedback, loss, ggn) t ->
+          (*step for automatic memory management to free unused memory*)
+          Stdlib.Gc.major ();
+          let return, label, feedback =
+            one_step ~prms ~version ~data ~state ~feedback ~simulate t
+          in
+          (* collateral info contained movement and logits *)
+          let _, logits, equivalence = return.collateral_info in
+          let loss =
+            (* add the current cross-entropy loss to the loss accumulator *)
+            loss
+            + ((f 1. - const label) * logits)
+            - log_sigmoid logits
+            (*L2 regularization term to penalize large outputs*)
+            + (f reg * sum_dim ~keepdim:true ~dim:(Some [ 1 ]) (sqr return.output))
+          in
+          (*computes mean value of reward and extracts single scalar float from tensor*)
+          let acc = Tensor.mean (primal_detach equivalence) |> Tensor.to_float0_exn in
+          (*computing exponential moving average*)
+          (current_acc := Float.((0.1 * acc) + (0.9 * !current_acc)));
+          let ggn =
+            try
+              (*take an option value (which might be Some x or None), and return the value x if it’s Some
+                Otherwise, raise an exception*)
+              (*tangent extracts the tangent of the value (derivative)*)
+              let logits_t = tangent logits |> Option.value_exn |> const in
+              let output_t = tangent return.output |> Option.value_exn |> const in
+              (* multiply  by the square root of the Hessian of the logp w.r.t. logits *)
+              let logits_t_precond =
+                let sqrt_hessian =
+                  let u = const (primal logits) in
+                  let emu = exp (neg u) in
+                  sqrt emu / (f 1. + exp (neg u))
+                in
+                logits_t * unsqueeze ~dim:0 sqrt_hessian
+              in
+              (* because our loss contained a regularization term that relied on outputs, apart from logits, we will
+              add both dependencies; the hessian wr to outputs is just the identity matrix *)
+              ggn
+              + einsum [ logits_t_precond, "kij"; logits_t_precond, "lij" ] "kl"
+              + (f Float.(2. * reg) * einsum [ output_t, "kij"; output_t, "lij" ] "kl")
+            with
+            | _ ->
+              Stdio.print_endline "error in GGN!";
+              ggn
+          in
+          return.state, feedback, loss, ggn)
+    in
+    let loss = squeeze ~dim:1 loss / f Float.(of_int t_max) in
+    loss, Tensor.(primal ggn / f Float.(of_int batch_size * of_int t_max))
+
+  let f ~update ~data ~init ~args:() (prms : P.M.t) =
+    let loss, ggn = loss_and_ggn ~prms data in
+    (try
+       (* save singular values of the GGN for helpful diagnoses *)
+       let s = Linalg.svdvals (to_ba ggn) in
+       Mat.(save_txt ~out:(in_dir "svals") (transpose s))
+     with
+     | _ -> ());
+    match update with
+    | `loss_only u -> u init (Some loss)
+    | `loss_and_ggn u -> u init (Some (loss, Some ggn))
+
   (* this is what Martina will have to re-code in python *)
   let simulate ~(prms : P.M.t) data =
     let open Task in
@@ -223,6 +309,7 @@ module M = struct
     let open Maths in
     let batch_size = List.nth_exn (Tensor.shape data.stimuli) 1 in
     let state = R.init_state { batch_size } prms in
+    let simulate = true in
     let _, _, accs, baselines, acts, movs =
       List.fold
         times
@@ -263,21 +350,3 @@ module M = struct
     in
     accs, baselines, acts, movs
 end
-
-let () =
-  let prms =
-    M.P.T.load ~device:base.device (in_dir (Printf.sprintf "trained_params.bin"))
-  in
-  (* save an example run with coherent context switches so we can see how well
-             the network learns within-episode as meta-training progresses *)
-  let data =
-    let ctxs = M.sample_transition ~which:task ~coherence:`coherent ~t_max in
-    Task.episodes ~ctxs batch_size
-  in
-  Owl.Dense.Matrix.Generic.save_txt ~out:(out_dir "ctxs") data.ctxs.ids;
-  let prms = M.P.map prms ~f:Maths.const in
-  let accs, vs, acts, movs = M.simulate ~prms data in
-  Mat.(save_txt ~out:(out_dir "acc") accs);
-  Mat.(save_txt ~out:(out_dir "acts") acts);
-  Mat.(save_txt ~out:(out_dir "vs") vs);
-  Mat.(save_txt ~out:(out_dir "movs") movs) *)

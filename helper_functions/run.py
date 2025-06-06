@@ -29,7 +29,7 @@ def build_dune_args_cmd(args: Union[Namespace, dict]):
     return add_args
 
 # run the specified dune project
-def run_dune_project(args: Union[Namespace, dict], run=None, project='src/train.exe'):
+def run_dune_project(args: Union[Namespace, dict], run=None, project='src/run.exe'):
     project_dir = get_parent_dir()
     try:
         subprocess.run(['dune', 'build'], check=True, cwd=project_dir)
@@ -147,7 +147,7 @@ def parse_duneproj_args(remaining_argv):
     parser.add_argument("--max_iter", default = 1000, required=False, type=int, help="Maximum number of training iterations.")
     parser.add_argument("--log_every", default = 10, required=False, type=int, help="Number of iterations to log acc, ctxs and.")
     parser.add_argument("--in_dim", default=3, required=False, type=int, help="Number of input dimensions -- might change depending on task (cued vs uncued).")
-    parser.add_argument("--simulate", action="store_true", help="If provided, run in simulation mode.")
+    #parser.add_argument("--simulate", action="store_true", help="If provided, run in simulation mode.")
     parser.add_argument("--reuse", default=None, required=False, type=str, help="Whether or not to use a previous configuration.")
     parser.add_argument("--o", required=False, default=None, type=str, help="Path to simulation results folder -- followed by name.")
     parser.add_argument("--task_flag", required=False, default="unstructured", type=str, help="Type of task to be ran: unstructured, boiling frog, savings or recovery.")
@@ -155,6 +155,7 @@ def parse_duneproj_args(remaining_argv):
     parser.add_argument("--tneg", required=False, default=None, type=int, help="Time of negative stimulus.")
     parser.add_argument("--angle_step", required=False, default=None, type=float, help="Angular step to be taken per trial timestep.")
     parser.add_argument("--steps_max", required=False, default=None, type=int, help="Number of steps to be during gradual effect.")
+    parser.add_argument("--run_flag", required=False, default="train", type=str, help="Type of run to be done -- either train or sim.")
     return parser.parse_args(remaining_argv)
 
 # parse arguments that we do not want to add to dune project run
@@ -169,35 +170,33 @@ def define_training(dune_args):
     results_folder = dune_args.d
     folder_path = make_folder_unique(results_folder)
     # change dune arguments to new folder path
-    project = 'src/train.exe'
     dune_args.d = folder_path
     dune_args.run_id = os.path.basename(folder_path)
-    return folder_path, project, dune_args
+    return folder_path, dune_args
 
 # run simulation
 def define_simulation(dune_args):
     results_folder = dune_args.d
     simulation_path = make_folder_unique(base_folder=results_folder+'/_simulation')
-    project = 'exp/exp.exe'
     dune_args.o = simulation_path
     dune_args.run_id = os.path.basename(simulation_path)
-    return simulation_path, project, dune_args
+    return simulation_path, dune_args
 
 # type of run: training or simulation
 def run_type(dune_args):
-    if dune_args.simulate == True:
+    if dune_args.run_flag == 'sim':
         print('Starting simulation ...')
-        folder_path, project, dune_args = define_simulation(dune_args)
+        folder_path, dune_args = define_simulation(dune_args)
     else:
         print('Started training ...')
-        folder_path, project, dune_args = define_training(dune_args)
-    return folder_path, project, dune_args
-
+        folder_path, dune_args = define_training(dune_args)
+    return folder_path, dune_args    
+    
 # main script function
 if __name__ == "__main__":
     (script_args, remaining_argv) = parse_script_args()
     dune_args = parse_duneproj_args(remaining_argv)
-    folder_path, project, dune_args = run_type(dune_args)
+    folder_path, dune_args = run_type(dune_args)
     save_to_json(dune_args, folder_path)
 
     # log run into wandb
@@ -208,7 +207,7 @@ if __name__ == "__main__":
     
     # run project
     try:
-        run_dune_project(dune_args, run, project)
+        run_dune_project(dune_args, run)
     except KeyboardInterrupt:
         print("Run interrupted by user (Ctrl+C).")
     finally:

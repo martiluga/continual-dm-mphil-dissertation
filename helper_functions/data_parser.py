@@ -13,6 +13,12 @@ def get_clean_df(input_file, sep):
         df = df.iloc[:, :-1]
     return df
 
+# function that gets x y coordinates of movement dataframe
+def get_2d_coords(movement_df, batch_size=256):
+    m = movement_df.to_numpy().reshape(2, -1, batch_size)
+    x, y = m[0], m[1]
+    return x, y
+
 # given a series, add exponential moving average to the dataset
 # TODO: figure out what best ema is!
 def compute_ema(target_values, span = 30):

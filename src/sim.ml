@@ -31,4 +31,4 @@ let run_simulation () =
   Mat.(save_txt ~out:(out_dir "active_in_boundaries") active_in_boundaries);
   Mat.(save_txt ~out:(out_dir "active_out_boundaries") active_out_boundaries);
   Mat.(save_txt ~out:(out_dir "stimuli") stimuli);
-  Mat.(save_txt ~out:(out_dir "stimuli") channels)
+  Mat.(save_txt ~out:(out_dir "channels") channels)

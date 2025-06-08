@@ -15,8 +15,10 @@ def get_clean_df(input_file, sep):
 
 # function that gets x y coordinates of movement dataframe
 def get_2d_coords(movement_df, batch_size=256):
-    m = movement_df.to_numpy().reshape(2, -1, batch_size)
-    x, y = m[0], m[1]
+    data = movement_df.to_numpy()
+    reshaped = data.reshape(-1, batch_size, 2)
+    x = reshaped[:, :, 0]  # All x coordinates
+    y = reshaped[:, :, 1]  # All y coordinates
     return x, y
 
 # given a series, add exponential moving average to the dataset

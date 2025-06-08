@@ -190,11 +190,11 @@ module M = struct
     in
     let reward_fun output =
       (* constrain movement to the channel *)
-      let raw_movement =
+      let movement =
         einsum [ const channel, "mj"; const channel, "mi"; output, "mi" ] "mj"
       in
-      let norm = sum_dim ~dim:(Some [ 1 ]) ~keepdim:true (sqr raw_movement) |> sqrt in
-      let movement = raw_movement / norm in
+      (*let norm = sum_dim ~dim:(Some [ 1 ]) ~keepdim:true (sqr movement) |> sqrt in*)
+      (*let new_movement = movement / norm in*)
       (* category vote is given by movement *)
       let logits =
         einsum [ const out_boundary, "mi"; movement, "mi" ] "m"
@@ -324,17 +324,18 @@ module M = struct
     let batch_size = List.nth_exn (Tensor.shape data.stimuli) 1 in
     let state = R.init_state { batch_size } prms in
     let simulate = true in
-    let _, _, accs, baselines, acts, movs =
+    let _, _, accs, baselines, acts, movs, outputs =
       List.fold
         times
-        ~init:(state, None, [], [], [], [])
-        ~f:(fun (state, feedback, accs, baselines, acts, movs) t ->
+        ~init:(state, None, [], [], [], [], [])
+        ~f:(fun (state, feedback, accs, baselines, acts, movs, outputs) t ->
           Stdlib.Gc.major ();
           let return, _, feedback =
             one_step ~prms ~version ~data ~state ~feedback ~simulate t
           in
+          let output = primal return.output in
           let movement, _, equivalence = return.collateral_info in
-          let coord_movement = primal (reshape movement ~shape:[ -1; batch_size ]) in
+          let coord_movement = primal movement in
           let acc = Tensor.mean (primal_detach equivalence) |> Tensor.to_float0_exn in
           let baseline = primal (reshape return.baseline ~shape:[ 1; batch_size ]) in
           let act =
@@ -348,26 +349,27 @@ module M = struct
           , acc :: accs
           , baseline :: baselines
           , act :: acts
-          , coord_movement :: movs ))
+          , coord_movement :: movs
+          , output :: outputs ))
     in
     let out_boundaries =
       data.active_out_boundaries
-      |> Tensor.reshape ~shape:[ -1; Int.(batch_size * 2) ]
+      |> Tensor.reshape ~shape:[ -1; 2 ]
       |> Tensor.to_bigarray ~kind:base.ba_kind
     in
     let in_boundaries =
       data.active_in_boundaries
-      |> Tensor.reshape ~shape:[ -1; Int.(batch_size * 2) ]
+      |> Tensor.reshape ~shape:[ -1; 2 ]
       |> Tensor.to_bigarray ~kind:base.ba_kind
     in
     let stimuli =
       data.stimuli
-      |> Tensor.reshape ~shape:[ -1; Int.(batch_size * 2) ]
+      |> Tensor.reshape ~shape:[ -1; 2 ]
       |> Tensor.to_bigarray ~kind:base.ba_kind
     in
     let channels =
       data.channels
-      |> Tensor.reshape ~shape:[ -1; Int.(batch_size * 2) ]
+      |> Tensor.reshape ~shape:[ -1; 2 ]
       |> Tensor.to_bigarray ~kind:base.ba_kind
     in
     let accs = List.rev accs |> Array.of_list |> fun x -> Mat.(of_array x (-1) 1) in
@@ -382,5 +384,10 @@ module M = struct
     let movs =
       List.rev movs |> Tensor.concatenate ~dim:0 |> Tensor.to_bigarray ~kind:base.ba_kind
     in
-    accs, baselines, acts, movs, out_boundaries, in_boundaries, stimuli, channels
+    let outputs =
+      List.rev outputs
+      |> Tensor.concatenate ~dim:0
+      |> Tensor.to_bigarray ~kind:base.ba_kind
+    in
+    accs, baselines, acts, movs, out_boundaries, in_boundaries, stimuli, channels, outputs
 end

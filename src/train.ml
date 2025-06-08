@@ -78,7 +78,7 @@ let optimise ~max_iter =
           in
           Owl.Dense.Matrix.Generic.save_txt ~out:(in_dir "ctxs") data.ctxs.ids;
           let prms = M.P.map prms ~f:Maths.const in
-          let accs, vs, acts, movs, _, _, _, _ = M.simulate ~prms data in
+          let accs, vs, acts, movs, _, _, _, _, _ = M.simulate ~prms data in
           Mat.(save_txt ~out:(in_dir "acc") accs);
           Mat.(save_txt ~out:(in_dir "acts") acts);
           Mat.(save_txt ~out:(in_dir "vs") vs);

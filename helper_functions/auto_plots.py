@@ -7,6 +7,7 @@ from .utils import make_folder, make_folder_unique
 from .data_parser import get_2d_coords, get_clean_df
 import matplotlib.gridspec as gridspec
 import argparse
+from matplotlib.animation import FuncAnimation
 
 # defining functions
 def use_latex():
@@ -24,7 +25,6 @@ def plot_basic(df, use_latex = True):
 def terminate_plt(folder_path, plot_type:str):
     if folder_path:
         plt.savefig(folder_path+"/"+plot_type+".png")
-    plt.show()
     plt.close()
 
 # get the number of subplots for a list
@@ -63,7 +63,7 @@ def plot_ctxs_acc(ctxs_df, accs_df, folder_path=None, cmap=plt.cm.viridis):
     terminate_plt(folder_path, "plot_ctxs_accs")
 
 # plot histograms with angles
-def plot_histogram_angles(movement_df, timesteps, folder_path=None, batch_size=256, cmap=plt.cm.viridis, vertical=True):
+def plot_histogram_angles(movement_df, timesteps, name, folder_path=None, batch_size=256, cmap=plt.cm.viridis, vertical=True):
     use_latex()
     x, y = get_2d_coords(movement_df, batch_size)
     all_counts, hists = [], []
@@ -94,10 +94,10 @@ def plot_histogram_angles(movement_df, timesteps, folder_path=None, batch_size=2
         axs[0].set_ylabel("Count")
         fig.supxlabel("Angle (°)", y=0.05)
 
-    terminate_plt(folder_path, "plot_histogram_angles")
+    terminate_plt(folder_path, "histogram_angles_"+name)
 
 # this gives out a 3d histogram with angles
-def plot_3d_histogram_angles(movement_df, folder_path=None, batch_size=256, bin_size=10, cmap=plt.cm.viridis):
+def plot_3d_histogram_angles(movement_df, name, folder_path=None, batch_size=256, bin_size=10, cmap=plt.cm.viridis):
     use_latex()
     x, y = get_2d_coords(movement_df, batch_size)
     bins = int(360 / bin_size)
@@ -119,10 +119,10 @@ def plot_3d_histogram_angles(movement_df, folder_path=None, batch_size=256, bin_
 
     fig.colorbar(plt.cm.ScalarMappable(norm=norm, cmap=cmap), ax=ax, shrink=0.6, pad=0.05, label='Vector count')
 
-    terminate_plt(folder_path, "plot_3d_histogram_angles")
+    terminate_plt(folder_path, "3d_histogram_angles_"+name)
 
 # plot polar histogram
-def plot_polar_2dhistogram(movement_df, timesteps, folder_path=None, cmap=plt.cm.viridis):
+def plot_polar_2dhistogram(movement_df, timesteps, name, folder_path=None, cmap=plt.cm.viridis):
     use_latex()
     x, y = get_2d_coords(movement_df)
     angles = [(np.arctan2(y[t], x[t]) + 2*np.pi) % (2*np.pi) for t in timesteps]
@@ -146,10 +146,53 @@ def plot_polar_2dhistogram(movement_df, timesteps, folder_path=None, cmap=plt.cm
     cbar_ax = fig.add_subplot(gs[0, -1])
     fig.colorbar(sm, cax=cbar_ax, label='Vector Count')
 
-    terminate_plt(folder_path, "plot_polar_2dhistogram")
+    terminate_plt(folder_path, 'polar_2d_histogram_'+name)
+
+# plot animation of polar 2d histogram
+def animate_polar_histogram(x, y, name, max_frames=100, bins=36, cmap=plt.cm.viridis,
+                            interval=100, folder_path=None, fps=10, dpi=150):
+    t_max, B = x.shape
+    skip = max(1, t_max // max_frames)
+    t_frames = np.arange(0, t_max, skip)
+    fig = plt.figure(figsize=(6, 6))
+    ax = fig.add_subplot(111, projection='polar')
+    ax.set_theta_zero_location("N")
+    ax.set_theta_direction(-1)
+    angles0 = (np.arctan2(y[0], x[0]) + 2*np.pi) % (2*np.pi)
+    hist0, bin_edges = np.histogram(angles0, bins=bins, range=(0, 2*np.pi))
+    bin_centers = (bin_edges[:-1] + bin_edges[1:]) / 2
+    width = 2*np.pi / bins
+
+    bars = ax.bar(bin_centers, hist0, width=width,
+                  color=cmap(hist0 / hist0.max()), edgecolor='black')
+    ax.set_ylim(0, hist0.max())
+    title = ax.set_title(f"Timestep 0")
+
+    def update(frame_idx):
+        t = t_frames[frame_idx]
+        angles = (np.arctan2(y[t], x[t]) + 2*np.pi) % (2*np.pi)
+        hist, _ = np.histogram(angles, bins=bins, range=(0, 2*np.pi))
+
+        vmax = max(bar.get_height() for bar in bars)
+        new_vmax = max(vmax, hist.max())
+        ax.set_ylim(0, new_vmax)
+
+        # update each bar
+        for bar, h in zip(bars, hist):
+            bar.set_height(h)
+            bar.set_color(cmap(h / new_vmax) if new_vmax > 0 else cmap(0))
+
+        title.set_text(f"Timestep {t}")
+        return (*bars, title)
+
+    anim = FuncAnimation(fig, update, frames=len(t_frames),
+                         blit=True, interval=interval)
+    if folder_path:
+        anim.save(folder_path+"/2d_hist_animation_"+name, fps=fps, dpi=dpi)
+    return anim
 
 # plot polar histogram
-def plot_polar_2d_boundaries(movement_df, stimuli_df, in_boundaries_df, out_boundaries_df,
+def plot_polar_2d_boundaries(movement_df, stimuli_df, in_boundaries_df, out_boundaries_df, name,
                             timesteps, folder_path=None, batch_size=256, cmap=plt.cm.viridis):
     use_latex()
     mov_x, mov_y     = get_2d_coords(movement_df,      batch_size)
@@ -234,7 +277,7 @@ def plot_polar_2d_boundaries(movement_df, stimuli_df, in_boundaries_df, out_boun
         ax3.set_ylim(0, mov_max * 1.1)
         ax3.set_theta_zero_location("N"); ax3.set_theta_direction(-1)
 
-    terminate_plt(folder_path, "plot_polar_2d_boundaries")
+    terminate_plt(folder_path, "plot_polar_2d_boundaries_"+name)
 
 # plot polar histograms of 2d boundaries
 def plot_polar_2d_boundaries_vother(movement_df, stimuli_df, in_boundaries_df, out_boundaries_df,
@@ -320,6 +363,7 @@ def parse_data_args():
     parser.add_argument("--plots_folder", type=str, default="plots", help="Basename for plots folder.")
     parser.add_argument("--timesteps", nargs='*', type=int, help="Specify timesteps to visualize.")
     parser.add_argument("--type_plot", nargs='*', default=['all'], help="Specify plot types to generate. Use 'all' or list of types.")
+    parser.add_argument("--filenames", nargs='*', default=['outputs', 'channels', 'movs'], help="Specify the types of files to be plotted.")
     return parser.parse_args()
 
 # main script function
@@ -329,8 +373,8 @@ if __name__ == "__main__":
     # default args
     folder_path = make_folder_unique(args.results_folder + "/" + args.plots_folder)
 
+    # TODO: Make it more modular
     # TODO: make this better so I don't have to call it several times
-    df_movs = get_clean_df(args.results_folder+"/movs", sep=args.sep)
     df_accs = get_clean_df(args.results_folder+"/acc", sep=args.sep)
     df_ctxs = get_clean_df(args.results_folder+"/ctxs", sep=args.sep)
     df_stimulus = get_clean_df(args.results_folder+"/stimuli", sep=args.sep)
@@ -340,13 +384,14 @@ if __name__ == "__main__":
     # choose plot type
     if 'ctxs_acc' in args.type_plot or 'all' in args.type_plot:
         plot_ctxs_acc(df_ctxs, df_accs, folder_path)
-    if 'hist_angles' in args.type_plot or 'all' in args.type_plot:
+    for name in args.filenames:
+        df = get_clean_df(args.results_folder+"/"+name, sep=args.sep)
         timesteps = get_default_timesteps(args)
-        plot_histogram_angles(df_movs, timesteps, folder_path)
-        timesteps = get_default_timesteps(args)
-    if 'polar_2d_hist' in args.type_plot or 'all' in args.type_plot:
-        plot_polar_2dhistogram(df_movs, timesteps, folder_path)
-    if 'polar_2d_boundaries' in args.type_plot or 'all' in args.type_plot:
-        plot_polar_2d_boundaries(df_movs, df_stimulus, df_inboundaries, df_outboundaries, timesteps, folder_path)
-    if '3d_hist' in args.type_plot or 'all' in args.type_plot:
-        plot_3d_histogram_angles(df_movs, folder_path)
+        if 'hist_angles' in args.type_plot or 'all' in args.type_plot:
+            plot_histogram_angles(df, timesteps=timesteps, folder_path=folder_path, name=name)
+        if 'polar_2d_hist' in args.type_plot or 'all' in args.type_plot:
+            plot_polar_2dhistogram(df, timesteps=timesteps, folder_path=folder_path, name=name)
+        if 'polar_2d_boundaries' in args.type_plot or 'all' in args.type_plot:
+            plot_polar_2d_boundaries(df, df_stimulus, df_inboundaries, df_outboundaries, timesteps=timesteps, folder_path=folder_path, name=name)
+        if '3d_hist' in args.type_plot or 'all' in args.type_plot:
+            plot_3d_histogram_angles(df, folder_path=folder_path, name=name)

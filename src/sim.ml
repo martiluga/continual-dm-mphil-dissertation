@@ -20,8 +20,15 @@ let run_simulation () =
   in
   Owl.Dense.Matrix.Generic.save_txt ~out:(out_dir "ctxs") data.ctxs.ids;
   let prms = M.P.map prms ~f:Maths.const in
-  let accs, vs, acts, movs = M.simulate ~prms data in
+  let accs, vs, acts, movs, active_in_boundaries, active_out_boundaries, stimuli, channels
+    =
+    M.simulate ~prms data
+  in
   Mat.(save_txt ~out:(out_dir "acc") accs);
   Mat.(save_txt ~out:(out_dir "acts") acts);
   Mat.(save_txt ~out:(out_dir "vs") vs);
-  Mat.(save_txt ~out:(out_dir "movs") movs)
+  Mat.(save_txt ~out:(out_dir "movs") movs);
+  Mat.(save_txt ~out:(out_dir "active_in_boundaries") active_in_boundaries);
+  Mat.(save_txt ~out:(out_dir "active_out_boundaries") active_out_boundaries);
+  Mat.(save_txt ~out:(out_dir "stimuli") stimuli);
+  Mat.(save_txt ~out:(out_dir "stimuli") channels)

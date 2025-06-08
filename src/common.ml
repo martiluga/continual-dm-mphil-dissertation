@@ -193,7 +193,8 @@ module M = struct
       let raw_movement =
         einsum [ const channel, "mj"; const channel, "mi"; output, "mi" ] "mj"
       in
-      let movement = raw_movement / sqrt (sqr raw_movement) in
+      let norm = sum_dim ~dim:(Some [ 1 ]) ~keepdim:true (sqr raw_movement) |> sqrt in
+      let movement = raw_movement / norm in
       (* category vote is given by movement *)
       let logits =
         einsum [ const out_boundary, "mi"; movement, "mi" ] "m"
@@ -349,6 +350,26 @@ module M = struct
           , act :: acts
           , coord_movement :: movs ))
     in
+    let out_boundaries =
+      data.active_out_boundaries
+      |> Tensor.reshape ~shape:[ -1; Int.(batch_size * 2) ]
+      |> Tensor.to_bigarray ~kind:base.ba_kind
+    in
+    let in_boundaries =
+      data.active_in_boundaries
+      |> Tensor.reshape ~shape:[ -1; Int.(batch_size * 2) ]
+      |> Tensor.to_bigarray ~kind:base.ba_kind
+    in
+    let stimuli =
+      data.stimuli
+      |> Tensor.reshape ~shape:[ -1; Int.(batch_size * 2) ]
+      |> Tensor.to_bigarray ~kind:base.ba_kind
+    in
+    let channels =
+      data.channels
+      |> Tensor.reshape ~shape:[ -1; Int.(batch_size * 2) ]
+      |> Tensor.to_bigarray ~kind:base.ba_kind
+    in
     let accs = List.rev accs |> Array.of_list |> fun x -> Mat.(of_array x (-1) 1) in
     let baselines =
       List.rev baselines
@@ -361,5 +382,5 @@ module M = struct
     let movs =
       List.rev movs |> Tensor.concatenate ~dim:0 |> Tensor.to_bigarray ~kind:base.ba_kind
     in
-    accs, baselines, acts, movs
+    accs, baselines, acts, movs, out_boundaries, in_boundaries, stimuli, channels
 end

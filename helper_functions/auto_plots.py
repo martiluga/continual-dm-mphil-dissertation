@@ -22,7 +22,6 @@ def plot_basic(df, use_latex = True):
 
 # function that terminates and saves plot if filepath is given
 def terminate_plt(folder_path, plot_type:str):
-    plt.tight_layout()
     if folder_path:
         plt.savefig(folder_path+"/"+plot_type+".png")
     plt.show()
@@ -148,7 +147,162 @@ def plot_polar_2dhistogram(movement_df, timesteps, folder_path=None, cmap=plt.cm
     fig.colorbar(sm, cax=cbar_ax, label='Vector Count')
 
     terminate_plt(folder_path, "plot_polar_2dhistogram")
-    
+
+# plot polar histogram
+def plot_polar_2d_boundaries(movement_df, stimuli_df, in_boundaries_df, out_boundaries_df,
+                            timesteps, folder_path=None, batch_size=256, cmap=plt.cm.viridis):
+    use_latex()
+    mov_x, mov_y     = get_2d_coords(movement_df,      batch_size)
+    stim_x, stim_y   = get_2d_coords(stimuli_df,       batch_size)
+    in_x, in_y       = get_2d_coords(in_boundaries_df, batch_size)
+    out_x, out_y     = get_2d_coords(out_boundaries_df,batch_size)
+    theta            = np.linspace(0, 2*np.pi, 360, endpoint=False)
+
+    # determine global maxima for histogram normalization
+    stim_max = 0
+    mov_max  = 0
+    for t in timesteps:
+        angles_s = (np.arctan2(stim_y[t], stim_x[t]) + 2*np.pi) % (2*np.pi)
+        counts_s, _ = np.histogram(angles_s, bins=36, range=(0, 2*np.pi))
+        stim_max = max(stim_max, counts_s.max() if counts_s.size else 0)
+        angles_m = (np.arctan2(mov_y[t], mov_x[t]) + 2*np.pi) % (2*np.pi)
+        counts_m, _ = np.histogram(angles_m, bins=36, range=(0, 2*np.pi))
+        mov_max = max(mov_max, counts_m.max() if counts_m.size else 0)
+
+    n = len(timesteps)
+    fig = plt.figure(figsize=(6 * n, 16))
+    gs  = gridspec.GridSpec(4, n, hspace=0.6)
+
+    for i, t in enumerate(timesteps):
+        # Input region shading
+        in_bx, in_by = in_x[t, 0], in_y[t, 0]
+        in_dot = in_bx * np.cos(theta) + in_by * np.sin(theta)
+        in_pos = in_dot >= 0
+        ax0 = fig.add_subplot(gs[0, i], projection='polar')
+        ax0.fill_between(theta, 0, 1, where=in_pos, color='lightyellow', alpha=0.5)
+        ax0.fill_between(theta, 0, 1, where=~in_pos, color='lightblue', alpha=0.5)
+        ax0.set_title(f"Input Region\nT={t}", va='bottom')
+        ax0.set_yticklabels([])
+        ax0.set_ylim(0, 1.2)
+        ax0.set_theta_zero_location("N"); ax0.set_theta_direction(-1)
+
+        # Stimulus histogram (normalized across timesteps)
+        stim_angles = (np.arctan2(stim_y[t], stim_x[t]) + 2*np.pi) % (2*np.pi)
+        stim_counts, stim_bins = np.histogram(stim_angles, bins=36, range=(0, 2*np.pi))
+        stim_centers = (stim_bins[:-1] + stim_bins[1:]) / 2
+        stim_region = (in_bx * np.cos(stim_centers) + in_by * np.sin(stim_centers)) >= 0
+        ax1 = fig.add_subplot(gs[1, i], projection='polar')
+        ax1.bar(
+            stim_centers,
+            stim_counts,
+            width=2*np.pi/36,
+            color=[('lightyellow' if r else 'lightblue') for r in stim_region],
+            edgecolor='black'
+        )
+        ax1.set_title("Stimulus Histogram")
+        ax1.set_yticklabels([])
+        ax1.set_ylim(0, stim_max * 1.1)
+        ax1.set_theta_zero_location("N"); ax1.set_theta_direction(-1)
+
+        # Output region shading
+        out_bx, out_by = out_x[t, 0], out_y[t, 0]
+        out_dot = out_bx * np.cos(theta) + out_by * np.sin(theta)
+        out_pos = out_dot >= 0
+        ax2 = fig.add_subplot(gs[2, i], projection='polar')
+        ax2.fill_between(theta, 0, 1, where=out_pos, color='lightyellow', alpha=0.5)
+        ax2.fill_between(theta, 0, 1, where=~out_pos, color='lightblue', alpha=0.5)
+        ax2.set_title("Output Region")
+        ax2.set_yticklabels([])
+        ax2.set_ylim(0, 1.2)
+        ax2.set_theta_zero_location("N"); ax2.set_theta_direction(-1)
+
+        # Movement histogram (normalized across timesteps)
+        mov_angles = (np.arctan2(mov_y[t], mov_x[t]) + 2*np.pi) % (2*np.pi)
+        mov_counts, mov_bins = np.histogram(mov_angles, bins=36, range=(0, 2*np.pi))
+        mov_centers = (mov_bins[:-1] + mov_bins[1:]) / 2
+        mov_region = (out_bx * np.cos(mov_centers) + out_by * np.sin(mov_centers)) >= 0
+        ax3 = fig.add_subplot(gs[3, i], projection='polar')
+        ax3.bar(
+            mov_centers,
+            mov_counts,
+            width=2*np.pi/36,
+            color=[('lightyellow' if r else 'lightblue') for r in mov_region],
+            edgecolor='black'
+        )
+        ax3.set_title("Movement Histogram")
+        ax3.set_yticklabels([])
+        ax3.set_ylim(0, mov_max * 1.1)
+        ax3.set_theta_zero_location("N"); ax3.set_theta_direction(-1)
+
+    terminate_plt(folder_path, "plot_polar_2d_boundaries")
+
+# plot polar histograms of 2d boundaries
+def plot_polar_2d_boundaries_vother(movement_df, stimuli_df, in_boundaries_df, out_boundaries_df,
+                            timesteps, folder_path=None, batch_size=256, cmap=plt.cm.viridis):
+    use_latex()
+    mov_x, mov_y     = get_2d_coords(movement_df,      batch_size)
+    stim_x, stim_y   = get_2d_coords(stimuli_df,       batch_size)
+    in_x, in_y       = get_2d_coords(in_boundaries_df, batch_size)
+    out_x, out_y     = get_2d_coords(out_boundaries_df,batch_size)
+    theta            = np.linspace(0, 2*np.pi, 360, endpoint=False)
+    n = len(timesteps)
+    fig = plt.figure(figsize=(6 * n, 8))
+    gs  = gridspec.GridSpec(2, n, hspace=0.6)
+
+    for i, t in enumerate(timesteps):
+        in_bx, in_by   = in_x[t, 0],   in_y[t, 0]
+        out_bx, out_by = out_x[t, 0],  out_y[t, 0]
+
+        # Stimulus histogram + input region
+        stim_angles = (np.arctan2(stim_y[t], stim_x[t]) + 2*np.pi) % (2*np.pi)
+        stim_counts, stim_bins = np.histogram(stim_angles, bins=36, range=(0, 2*np.pi))
+        stim_centers = (stim_bins[:-1] + stim_bins[1:]) / 2
+        stim_region = (in_bx*np.cos(stim_centers) + in_by*np.sin(stim_centers)) >= 0
+
+        ax0 = fig.add_subplot(gs[0, i], projection='polar')
+        # background shading
+        ax0.fill_between(theta, 0, 1,
+                         where=(in_bx*np.cos(theta)+in_by*np.sin(theta))>=0,
+                         color='lightyellow', alpha=0.3)
+        ax0.fill_between(theta, 0, 1,
+                         where=(in_bx*np.cos(theta)+in_by*np.sin(theta))<0,
+                         color='lightblue', alpha=0.3)
+        # histogram bars
+        ax0.bar(stim_centers,
+                stim_counts,
+                width=2*np.pi/36,
+                color=[ 'lightyellow' if r else 'lightblue' for r in stim_region ],
+                edgecolor='black')
+        ax0.set_title(f"Stimulus on Input Region\nT={t}", va='bottom')
+        ax0.set_yticklabels([]); ax0.set_ylim(0, max(stim_counts)*1.1)
+        ax0.set_theta_zero_location("N"); ax0.set_theta_direction(-1)
+
+        # Movement histogram + output region
+        mov_angles = (np.arctan2(mov_y[t], mov_x[t]) + 2*np.pi) % (2*np.pi)
+        mov_counts, mov_bins = np.histogram(mov_angles, bins=36, range=(0, 2*np.pi))
+        mov_centers = (mov_bins[:-1] + mov_bins[1:]) / 2
+        mov_region = (out_bx*np.cos(mov_centers) + out_by*np.sin(mov_centers)) >= 0
+
+        ax1 = fig.add_subplot(gs[1, i], projection='polar')
+        # background shading
+        ax1.fill_between(theta, 0, 1,
+                         where=(out_bx*np.cos(theta)+out_by*np.sin(theta))>=0,
+                         color='lightyellow', alpha=0.3)
+        ax1.fill_between(theta, 0, 1,
+                         where=(out_bx*np.cos(theta)+out_by*np.sin(theta))<0,
+                         color='lightblue', alpha=0.3)
+        # histogram bars
+        ax1.bar(mov_centers,
+                mov_counts,
+                width=2*np.pi/36,
+                color=[ 'lightyellow' if r else 'lightblue' for r in mov_region ],
+                edgecolor='black')
+        ax1.set_title("Movements on Output Region")
+        ax1.set_yticklabels([]); ax1.set_ylim(0, max(mov_counts)*1.1)
+        ax1.set_theta_zero_location("N"); ax1.set_theta_direction(-1)
+
+    terminate_plt(folder_path, "plot_polar_2d_boundaries_v2")
+
 # get timesteps
 def get_default_timesteps(args):
     default_timesteps = [300, 700, 1100]
@@ -179,6 +333,9 @@ if __name__ == "__main__":
     df_movs = get_clean_df(args.results_folder+"/movs", sep=args.sep)
     df_accs = get_clean_df(args.results_folder+"/acc", sep=args.sep)
     df_ctxs = get_clean_df(args.results_folder+"/ctxs", sep=args.sep)
+    df_stimulus = get_clean_df(args.results_folder+"/stimuli", sep=args.sep)
+    df_inboundaries = get_clean_df(args.results_folder+"/active_in_boundaries", sep=args.sep)
+    df_outboundaries = get_clean_df(args.results_folder+"/active_out_boundaries", sep=args.sep)
 
     # choose plot type
     if 'ctxs_acc' in args.type_plot or 'all' in args.type_plot:
@@ -189,5 +346,7 @@ if __name__ == "__main__":
         timesteps = get_default_timesteps(args)
     if 'polar_2d_hist' in args.type_plot or 'all' in args.type_plot:
         plot_polar_2dhistogram(df_movs, timesteps, folder_path)
+    if 'polar_2d_boundaries' in args.type_plot or 'all' in args.type_plot:
+        plot_polar_2d_boundaries(df_movs, df_stimulus, df_inboundaries, df_outboundaries, timesteps, folder_path)
     if '3d_hist' in args.type_plot or 'all' in args.type_plot:
         plot_3d_histogram_angles(df_movs, folder_path)

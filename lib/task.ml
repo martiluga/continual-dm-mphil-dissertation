@@ -38,6 +38,19 @@ let get_batch ~coherence =
   | `coherent -> 1
   | `random bs -> bs
 
+let get_out_boundaries ~boundary_sampling ~in_boundaries n_ctxs =
+  let batch_size = (Arr.shape in_boundaries).(0) in
+  let out_boundaries =
+    match boundary_sampling with
+    | `simple ->
+      (* simple sampling: reuse the same boundaries *)
+      in_boundaries
+    | `complex ->
+      (* anything else: draw a fresh set *)
+      random_on_circle [ batch_size; n_ctxs ]
+  in
+  out_boundaries
+
 module Context_transitions = struct
   (* Completely random, unstructured, discrete context transitions *)
 
@@ -51,7 +64,7 @@ module Context_transitions = struct
     (*batch size is a positional input, while others are labeled inputs*)
     (*labeled must be called by the name, positional must go at the end and order must be respected*)
     (*all inputs are required too*)
-    let sample ~params ~coherence ~t_max =
+    let sample ~params ~coherence ~boundary_sampling ~t_max =
       let batch_size =
         match coherence with
         | `coherent -> 1
@@ -74,12 +87,15 @@ module Context_transitions = struct
         done
       done;
       let in_boundaries = random_on_circle [ batch_size; params.n_ctxs ] in
-      let out_boundaries = random_on_circle [ batch_size; params.n_ctxs ] in
+      let out_boundaries =
+        get_out_boundaries ~boundary_sampling ~in_boundaries params.n_ctxs
+      in
       let device = base.device in
       { coherence
       ; n_ctxs = params.n_ctxs
       ; ids = ctxs
       ; t_max
+      ; boundary_sampling
       ; in_boundaries = Tensor.of_bigarray ~device in_boundaries
       ; out_boundaries = Tensor.of_bigarray ~device out_boundaries
       }
@@ -91,7 +107,7 @@ module Context_transitions = struct
 
     let n_ctxs = 2
 
-    let sample ~params:() ~coherence ~t_max =
+    let sample ~params:() ~coherence ~boundary_sampling ~t_max =
       if t_max % 3 <> 0
       then failwith "t_max should be a multiple of 3 for the savings paradigm";
       let ctx_length = t_max / 3 in
@@ -109,12 +125,13 @@ module Context_transitions = struct
         done
       done;
       let in_boundaries = random_on_circle [ batch_size; n_ctxs ] in
-      let out_boundaries = random_on_circle [ batch_size; n_ctxs ] in
+      let out_boundaries = get_out_boundaries ~boundary_sampling ~in_boundaries n_ctxs in
       let device = base.device in
       { coherence
       ; n_ctxs
       ; ids = ctxs
       ; t_max
+      ; boundary_sampling
       ; in_boundaries = Tensor.of_bigarray ~device in_boundaries
       ; out_boundaries = Tensor.of_bigarray ~device out_boundaries
       }
@@ -137,7 +154,7 @@ module Context_transitions = struct
     (*batch size is a positional input, while others are labeled inputs*)
     (*labeled must be called by the name, positional must go at the end and order must be respected*)
     (*all inputs are required too*)
-    let sample ~params ~coherence ~t_max =
+    let sample ~params ~coherence ~boundary_sampling ~t_max =
       let batch_size =
         match coherence with
         | `coherent -> 1
@@ -167,11 +184,13 @@ module Context_transitions = struct
         done
       done;
       let in_boundaries = random_on_circle [ batch_size; n_ctxs ] in
+      let out_boundaries = get_out_boundaries ~boundary_sampling ~in_boundaries n_ctxs in
       let device = base.device in
       { coherence
       ; n_ctxs
       ; ids = ctxs
       ; t_max
+      ; boundary_sampling
       ; in_boundaries = Tensor.of_bigarray ~device in_boundaries
       ; out_boundaries = Tensor.of_bigarray ~device out_boundaries
       }
@@ -195,7 +214,7 @@ module Context_transitions = struct
       (* extracts value stored inside Some and adds it to u *)
       | Some t -> t
 
-    let sample ~params ~coherence ~t_max =
+    let sample ~params ~coherence ~boundary_sampling ~t_max =
       (* it will always spend a third of tmax in init *)
       let tinit = t_max / 3 in
       (* get where there is or not evoked recovery *)
@@ -227,12 +246,13 @@ module Context_transitions = struct
         done
       done;
       let in_boundaries = random_on_circle [ batch_size; n_ctxs ] in
-      let out_boundaries = random_on_circle [ batch_size; n_ctxs ] in
+      let out_boundaries = get_out_boundaries ~boundary_sampling ~in_boundaries n_ctxs in
       let device = base.device in
       { coherence
       ; n_ctxs
       ; ids = ctxs
       ; t_max
+      ; boundary_sampling
       ; in_boundaries = Tensor.of_bigarray ~device in_boundaries
       ; out_boundaries = Tensor.of_bigarray ~device out_boundaries
       }

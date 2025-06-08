@@ -156,6 +156,7 @@ def parse_duneproj_args(remaining_argv):
     parser.add_argument("--angle_step", required=False, default=None, type=float, help="Angular step to be taken per trial timestep.")
     parser.add_argument("--steps_max", required=False, default=None, type=int, help="Number of steps to be during gradual effect.")
     parser.add_argument("--run_flag", required=False, default="train", type=str, help="Type of run to be done -- either train or sim.")
+    parser.add_argument("--boundary_flag", required=False, default="complex", type=str, help="Simple or complex version of boundary type sampling.")
     return parser.parse_args(remaining_argv)
 
 # parse arguments that we do not want to add to dune project run

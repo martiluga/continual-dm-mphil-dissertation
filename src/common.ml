@@ -48,6 +48,16 @@ let task : task =
           recovery"
          other)
 
+let boundary_sampling : Task_typ.boundary_sampling =
+  match boundary_flag with
+  | "simple" -> `simple
+  | "complex" -> `complex
+  | other ->
+    failwith
+      (Printf.sprintf
+         "Unknown -boundary flag “%s”. Must be one of: simple, complex"
+         other)
+
 (*returns the tensor value but without tracking the gradients*)
 let primal_detach (x, _) = Tensor.detach x
 let to_ba = Tensor.to_bigarray ~kind:base.ba_kind
@@ -90,10 +100,12 @@ module M = struct
   (* sample speciic context transition *)
   let sample_transition ~which ~coherence ~t_max =
     match which with
-    | Unstructured params -> C.Unstructured.sample ~params ~coherence ~t_max
-    | Savings -> C.Savings.sample ~params:() ~coherence ~t_max
-    | BoilingFrog params -> C.BoilingFrog.sample ~params ~coherence ~t_max
-    | Recovery params -> C.Recovery.sample ~params ~coherence ~t_max
+    | Unstructured params ->
+      C.Unstructured.sample ~params ~coherence ~boundary_sampling ~t_max
+    | Savings -> C.Savings.sample ~params:() ~coherence ~boundary_sampling ~t_max
+    | BoilingFrog params ->
+      C.BoilingFrog.sample ~params ~coherence ~boundary_sampling ~t_max
+    | Recovery params -> C.Recovery.sample ~params ~coherence ~boundary_sampling ~t_max
 
   (*ref is a special type of mutable cell that can hold and update a value*)
   let current_acc = ref 0.

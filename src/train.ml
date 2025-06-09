@@ -46,7 +46,11 @@ let optimise ~max_iter =
         (* generate task data for the whole batch *)
         let data =
           let ctxs =
-            M.sample_transition ~which:task ~coherence:(`random batch_size) ~t_max
+            M.sample_transition
+              ~which:task
+              ~coherence:(`random batch_size)
+              ~t_max
+              ~batch_size
           in
           Owl.Dense.Matrix.Generic.save_txt ~out:(in_dir "ctxs_all") ctxs.ids;
           Task.episodes ~ctxs batch_size
@@ -73,7 +77,9 @@ let optimise ~max_iter =
           (* save an example run with coherent context switches so we can see how well
                the network learns within-episode as meta-training progresses *)
           let data =
-            let ctxs = M.sample_transition ~which:task ~coherence:`coherent ~t_max in
+            let ctxs =
+              M.sample_transition ~which:task ~coherence:`coherent ~t_max ~batch_size
+            in
             Task.episodes ~ctxs batch_size
           in
           Owl.Dense.Matrix.Generic.save_txt ~out:(in_dir "ctxs") data.ctxs.ids;

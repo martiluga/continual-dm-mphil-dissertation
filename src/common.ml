@@ -98,14 +98,16 @@ module M = struct
     Tensor.(to_dtype ~non_blocking:false ~copy:true ~dtype:Torch_core.Kind.(T i32))
 
   (* sample speciic context transition *)
-  let sample_transition ~which ~coherence ~t_max =
+  let sample_transition ~which ~coherence ~t_max ~batch_size =
     match which with
     | Unstructured params ->
-      C.Unstructured.sample ~params ~coherence ~boundary_sampling ~t_max
-    | Savings -> C.Savings.sample ~params:() ~coherence ~boundary_sampling ~t_max
+      C.Unstructured.sample ~params ~coherence ~boundary_sampling ~t_max ~batch_size
+    | Savings ->
+      C.Savings.sample ~params:() ~coherence ~boundary_sampling ~t_max ~batch_size
     | BoilingFrog params ->
-      C.BoilingFrog.sample ~params ~coherence ~boundary_sampling ~t_max
-    | Recovery params -> C.Recovery.sample ~params ~coherence ~boundary_sampling ~t_max
+      C.BoilingFrog.sample ~params ~coherence ~boundary_sampling ~t_max ~batch_size
+    | Recovery params ->
+      C.Recovery.sample ~params ~coherence ~boundary_sampling ~t_max ~batch_size
 
   (*ref is a special type of mutable cell that can hold and update a value*)
   let current_acc = ref 0.
@@ -140,10 +142,9 @@ module M = struct
     let out_boundary = data.active_out_boundaries |> at_time t ~shape:[ batch_size; 2 ] in
     (* now modify label and stimulus accordingly *)
     (* ----------------- from here on starts the cued task logic ----------------- *)
-    let ctx_size = if simulate then 1 else batch_size in
     let ctx_now =
       Tensor.of_bigarray ~device:base.device data.ctxs.ids
-      |> at_time t ~shape:[ ctx_size; 1 ]
+      |> at_time t ~shape:[ batch_size; 1 ]
     in
     let cued_stimulus =
       match version with
@@ -155,7 +156,7 @@ module M = struct
           then (
             let ctx_prev =
               Tensor.of_bigarray ~device:base.device data.ctxs.ids
-              |> at_time Int.(t - 1) ~shape:[ ctx_size; 1 ]
+              |> at_time Int.(t - 1) ~shape:[ batch_size; 1 ]
             in
             compute_change ~ctx_prev ~ctx_now)
           else (* if t = 0 *)
@@ -164,12 +165,7 @@ module M = struct
         Tensor.cat ~dim:1 [ stimulus; Tensor.(ctx_change * ones_tensor batch_size) ]
       | `cued_ctx_onehot ->
         let ctx_flat = Tensor.squeeze ctx_now in
-        let raw_onehot = Tensor.one_hot ctx_flat ~num_classes:n_ctxs in
-        let onehot =
-          if ctx_size = 1
-          then Tensor.(raw_onehot * ones_tensor batch_size)
-          else raw_onehot
-        in
+        let onehot = Tensor.one_hot ctx_flat ~num_classes:n_ctxs in
         Tensor.cat ~dim:1 [ stimulus; onehot ]
       | `uncued ->
         let zeros = zeros_tensor batch_size in

@@ -29,5 +29,6 @@ module type Context_transitions = sig
     -> coherence:coherence
     -> boundary_sampling:boundary_sampling
     -> t_max:int
+    -> batch_size:int
     -> contexts
 end

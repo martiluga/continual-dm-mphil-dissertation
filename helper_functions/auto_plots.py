@@ -149,8 +149,9 @@ def plot_polar_2dhistogram(movement_df, timesteps, name, folder_path=None, cmap=
     terminate_plt(folder_path, 'polar_2d_histogram_'+name)
 
 # plot animation of polar 2d histogram
-def animate_polar_histogram(x, y, name, max_frames=100, bins=36, cmap=plt.cm.viridis,
-                            interval=100, folder_path=None, fps=10, dpi=150):
+def animate_polar_histogram(df, name, max_frames=100, bins=36, cmap=plt.cm.viridis,
+                            interval=100, folder_path=None, fps=10, dpi=150, batch_size=256):
+    x, y = get_2d_coords(df, batch_size)
     t_max, B = x.shape
     skip = max(1, t_max // max_frames)
     t_frames = np.arange(0, t_max, skip)
@@ -188,17 +189,18 @@ def animate_polar_histogram(x, y, name, max_frames=100, bins=36, cmap=plt.cm.vir
     anim = FuncAnimation(fig, update, frames=len(t_frames),
                          blit=True, interval=interval)
     if folder_path:
-        anim.save(folder_path+"/2d_hist_animation_"+name, fps=fps, dpi=dpi)
+        anim.save(folder_path+"/2d_hist_animation_"+name+".gif", fps=fps, dpi=dpi)
     return anim
 
 # plot polar histogram
 def plot_polar_2d_boundaries(movement_df, stimuli_df, in_boundaries_df, out_boundaries_df, name,
-                            timesteps, folder_path=None, batch_size=256, cmap=plt.cm.viridis):
+                            timesteps, select_batch = 128,
+                            folder_path=None, batch_size=256, cmap=plt.cm.viridis):
     use_latex()
     mov_x, mov_y     = get_2d_coords(movement_df,      batch_size)
     stim_x, stim_y   = get_2d_coords(stimuli_df,       batch_size)
-    in_x, in_y       = get_2d_coords(in_boundaries_df, batch_size)
-    out_x, out_y     = get_2d_coords(out_boundaries_df,batch_size)
+    in_x, in_y       = get_2d_coords(in_boundaries_df, batch_size, select_batch)
+    out_x, out_y     = get_2d_coords(out_boundaries_df,batch_size, select_batch)
     theta            = np.linspace(0, 2*np.pi, 360, endpoint=False)
 
     # determine global maxima for histogram normalization
@@ -215,10 +217,11 @@ def plot_polar_2d_boundaries(movement_df, stimuli_df, in_boundaries_df, out_boun
     n = len(timesteps)
     fig = plt.figure(figsize=(6 * n, 16))
     gs  = gridspec.GridSpec(4, n, hspace=0.6)
+    fig.suptitle(f"Polar Histograms for Batch {select_batch}", fontsize=16, y=1.05)
 
     for i, t in enumerate(timesteps):
         # Input region shading
-        in_bx, in_by = in_x[t, 0], in_y[t, 0]
+        in_bx, in_by = in_x[t], in_y[t]
         in_dot = in_bx * np.cos(theta) + in_by * np.sin(theta)
         in_pos = in_dot >= 0
         ax0 = fig.add_subplot(gs[0, i], projection='polar')
@@ -248,7 +251,7 @@ def plot_polar_2d_boundaries(movement_df, stimuli_df, in_boundaries_df, out_boun
         ax1.set_theta_zero_location("N"); ax1.set_theta_direction(-1)
 
         # Output region shading
-        out_bx, out_by = out_x[t, 0], out_y[t, 0]
+        out_bx, out_by = out_x[t], out_y[t]
         out_dot = out_bx * np.cos(theta) + out_by * np.sin(theta)
         out_pos = out_dot >= 0
         ax2 = fig.add_subplot(gs[2, i], projection='polar')
@@ -277,11 +280,12 @@ def plot_polar_2d_boundaries(movement_df, stimuli_df, in_boundaries_df, out_boun
         ax3.set_ylim(0, mov_max * 1.1)
         ax3.set_theta_zero_location("N"); ax3.set_theta_direction(-1)
 
-    terminate_plt(folder_path, "plot_polar_2d_boundaries_"+name)
+    terminate_plt(folder_path, "plot_polar_2d_boundaries_"+name+"_batch_index_"+str(select_batch))
 
 # plot polar histograms of 2d boundaries
 def plot_polar_2d_boundaries_vother(movement_df, stimuli_df, in_boundaries_df, out_boundaries_df,
                             timesteps, folder_path=None, batch_size=256, cmap=plt.cm.viridis):
+    
     use_latex()
     mov_x, mov_y     = get_2d_coords(movement_df,      batch_size)
     stim_x, stim_y   = get_2d_coords(stimuli_df,       batch_size)
@@ -364,6 +368,7 @@ def parse_data_args():
     parser.add_argument("--timesteps", nargs='*', type=int, help="Specify timesteps to visualize.")
     parser.add_argument("--type_plot", nargs='*', default=['all'], help="Specify plot types to generate. Use 'all' or list of types.")
     parser.add_argument("--filenames", nargs='*', default=['outputs', 'channels', 'movs'], help="Specify the types of files to be plotted.")
+    parser.add_argument("--select_batch", type=int, default=128, help="Need to select a batch to observe.")
     return parser.parse_args()
 
 # main script function
@@ -383,7 +388,7 @@ if __name__ == "__main__":
 
     # choose plot type
     if 'ctxs_acc' in args.type_plot or 'all' in args.type_plot:
-        plot_ctxs_acc(df_ctxs, df_accs, folder_path)
+        plot_ctxs_acc(df_ctxs.iloc[:,args.select_batch], df_accs, folder_path)
     for name in args.filenames:
         df = get_clean_df(args.results_folder+"/"+name, sep=args.sep)
         timesteps = get_default_timesteps(args)
@@ -392,6 +397,10 @@ if __name__ == "__main__":
         if 'polar_2d_hist' in args.type_plot or 'all' in args.type_plot:
             plot_polar_2dhistogram(df, timesteps=timesteps, folder_path=folder_path, name=name)
         if 'polar_2d_boundaries' in args.type_plot or 'all' in args.type_plot:
-            plot_polar_2d_boundaries(df, df_stimulus, df_inboundaries, df_outboundaries, timesteps=timesteps, folder_path=folder_path, name=name)
+            plot_polar_2d_boundaries(df, df_stimulus, df_inboundaries, df_outboundaries,
+                                     select_batch=args.select_batch, timesteps=timesteps,
+                                     folder_path=folder_path, name=name)
         if '3d_hist' in args.type_plot or 'all' in args.type_plot:
             plot_3d_histogram_angles(df, folder_path=folder_path, name=name)
+        if 'animate_polar_2d' in args.type_plot or 'all' in args.type_plot:
+            animate_polar_histogram(df, name=name, folder_path=folder_path, max_frames=50)

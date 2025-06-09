@@ -15,7 +15,7 @@ let run_simulation () =
   (* save an example run with coherent context switches so we can see how well
              the network learns within-episode as meta-training progresses *)
   let data =
-    let ctxs = M.sample_transition ~which:task ~coherence:`coherent ~t_max in
+    let ctxs = M.sample_transition ~which:task ~coherence:`coherent ~t_max ~batch_size in
     Task.episodes ~ctxs batch_size
   in
   Owl.Dense.Matrix.Generic.save_txt ~out:(out_dir "ctxs") data.ctxs.ids;

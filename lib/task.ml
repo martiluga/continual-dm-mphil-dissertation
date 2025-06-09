@@ -64,18 +64,18 @@ module Context_transitions = struct
     (*batch size is a positional input, while others are labeled inputs*)
     (*labeled must be called by the name, positional must go at the end and order must be respected*)
     (*all inputs are required too*)
-    let sample ~params ~coherence ~boundary_sampling ~t_max =
-      let batch_size =
+    let sample ~params ~coherence ~boundary_sampling ~t_max ~batch_size =
+      let expansion =
         match coherence with
         | `coherent -> 1
         | `random bs -> bs
       in
-      let current = Array.init batch_size ~f:(fun _ -> Random.int params.n_ctxs) in
-      let refr = Array.create ~len:batch_size 0 in
+      let current = Array.init expansion ~f:(fun _ -> Random.int params.n_ctxs) in
+      let refr = Array.create ~len:expansion 0 in
       let ctxs = Owl.Dense.Matrix.Generic.create Bigarray.int t_max batch_size 0 in
       for t = 0 to t_max - 1 do
         (*for each sample in the batch*)
-        for i = 0 to batch_size - 1 do
+        for i = 0 to expansion - 1 do
           Owl.Dense.Matrix.Generic.set ctxs t i current.(i);
           refr.(i) <- refr.(i) + 1;
           if
@@ -86,6 +86,15 @@ module Context_transitions = struct
             current.(i) <- draw ~n_ctxs:params.n_ctxs ~rejecting:current.(i))
         done
       done;
+      (* TODO: Clean this code !*)
+      if expansion = 1 && batch_size > 1
+      then
+        for i = 1 to batch_size - 1 do
+          for t = 0 to t_max - 1 do
+            let v = Owl.Dense.Matrix.Generic.get ctxs t 0 in
+            Owl.Dense.Matrix.Generic.set ctxs t i v
+          done
+        done;
       let in_boundaries = random_on_circle [ batch_size; params.n_ctxs ] in
       let out_boundaries =
         get_out_boundaries ~boundary_sampling ~in_boundaries params.n_ctxs
@@ -107,15 +116,10 @@ module Context_transitions = struct
 
     let n_ctxs = 2
 
-    let sample ~params:() ~coherence ~boundary_sampling ~t_max =
+    let sample ~params:() ~coherence ~boundary_sampling ~t_max ~batch_size =
       if t_max % 3 <> 0
       then failwith "t_max should be a multiple of 3 for the savings paradigm";
       let ctx_length = t_max / 3 in
-      let batch_size =
-        match coherence with
-        | `coherent -> 1
-        | `random bs -> bs
-      in
       let starts = Array.init batch_size ~f:(fun _ -> Random.int 2) in
       let ctxs = Owl.Dense.Matrix.Generic.create Bigarray.int t_max batch_size 0 in
       for t = 0 to t_max - 1 do
@@ -154,12 +158,7 @@ module Context_transitions = struct
     (*batch size is a positional input, while others are labeled inputs*)
     (*labeled must be called by the name, positional must go at the end and order must be respected*)
     (*all inputs are required too*)
-    let sample ~params ~coherence ~boundary_sampling ~t_max =
-      let batch_size =
-        match coherence with
-        | `coherent -> 1
-        | `random bs -> bs
-      in
+    let sample ~params ~coherence ~boundary_sampling ~t_max ~batch_size =
       (* change this accordingly *)
       let init_angle = random_angle () in
       (* increase one degree at a time *)
@@ -184,7 +183,6 @@ module Context_transitions = struct
         done
       done;
       let in_boundaries = random_on_circle [ batch_size; n_ctxs ] in
-      let out_boundaries = get_out_boundaries ~boundary_sampling ~in_boundaries n_ctxs in
       let device = base.device in
       { coherence
       ; n_ctxs
@@ -214,7 +212,7 @@ module Context_transitions = struct
       (* extracts value stored inside Some and adds it to u *)
       | Some t -> t
 
-    let sample ~params ~coherence ~boundary_sampling ~t_max =
+    let sample ~params ~coherence ~boundary_sampling ~t_max ~batch_size =
       (* it will always spend a third of tmax in init *)
       let tinit = t_max / 3 in
       (* get where there is or not evoked recovery *)
@@ -223,11 +221,6 @@ module Context_transitions = struct
       (* remaining time will be allocated to channel trials *)
       let tc = t_max - tinit - tneg - tev in
       if tc < 0 then failwith (Printf.sprintf "%d in this setup there is no tc!" tc);
-      let batch_size =
-        match coherence with
-        | `coherent -> 1
-        | `random bs -> bs
-      in
       let starts = Array.init batch_size ~f:(fun _ -> Random.int 2) in
       let ctxs = Owl.Dense.Matrix.Generic.create Bigarray.int t_max batch_size 0 in
       for t = 0 to t_max - 1 do
@@ -290,7 +283,7 @@ let episodes ~ctxs batch_size =
       let ii =
         (*again matching ctx_kind as 0 with coherent an sample number in batch size*)
         match ctxs.coherence with
-        | `coherent -> 0
+        | `coherent -> i
         | `random _ -> i
       in
       let ctx = Owl.Dense.Matrix.Generic.get ctxs.ids t ii in

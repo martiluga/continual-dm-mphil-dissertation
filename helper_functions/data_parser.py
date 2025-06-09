@@ -14,11 +14,16 @@ def get_clean_df(input_file, sep):
     return df
 
 # function that gets x y coordinates of movement dataframe
-def get_2d_coords(movement_df, batch_size=256):
+def get_2d_coords(movement_df, batch_size=256, batch_idx=None):
     data = movement_df.to_numpy()
     reshaped = data.reshape(-1, batch_size, 2)
-    x = reshaped[:, :, 0]  # All x coordinates
-    y = reshaped[:, :, 1]  # All y coordinates
+    x = reshaped[:, :, 0]
+    y = reshaped[:, :, 1]
+
+    # only if having to select batch
+    if batch_idx:
+        x = x[:, batch_idx]
+        y = y[:, batch_idx]
     return x, y
 
 # given a series, add exponential moving average to the dataset

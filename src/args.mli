@@ -22,3 +22,8 @@ val tneg : int
 val angle_step : float
 val steps_max : int
 val boundary_flag : string
+val transition_flag : string
+val logits_flag : string
+val feedback_flag : string
+val dr_flag : string
+val non_linearity_flag : string

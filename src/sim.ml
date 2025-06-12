@@ -28,7 +28,9 @@ let run_simulation () =
       , active_out_boundaries
       , stimuli
       , channels
-      , outputs )
+      , outputs
+      , exp_rewards
+      , rewards )
     =
     M.simulate ~prms data
   in
@@ -40,4 +42,6 @@ let run_simulation () =
   Mat.(save_txt ~out:(out_dir "active_out_boundaries") active_out_boundaries);
   Mat.(save_txt ~out:(out_dir "stimuli") stimuli);
   Mat.(save_txt ~out:(out_dir "channels") channels);
-  Mat.(save_txt ~out:(out_dir "outputs") outputs)
+  Mat.(save_txt ~out:(out_dir "outputs") outputs);
+  Mat.(save_txt ~out:(out_dir "exp_rewards") exp_rewards);
+  Mat.(save_txt ~out:(out_dir "rewards") rewards)

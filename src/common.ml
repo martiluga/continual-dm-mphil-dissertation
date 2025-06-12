@@ -6,6 +6,7 @@ open Typ
 open Args
 module A = Owl.Dense.Matrix.Generic
 module Sys = Stdlib.Sys
+(*open Sofo*)
 
 type version =
   [ `cued_change
@@ -22,6 +23,19 @@ type task =
   | BoilingFrog of C.BoilingFrog.params
   | Recovery of C.Recovery.params
 
+type logits_compute =
+  [ `in_out
+  | `only_in
+  ]
+
+type feedback_type =
+  [ `r_one_hot
+  | `r
+  | `dr
+  | `ur
+  | `udr
+  ]
+
 let version : version =
   match version_flag with
   | "cued_change" -> `cued_change
@@ -35,11 +49,21 @@ let version : version =
          "Invalid -version “%s”; must be one of: cued_change, cued_ctx, uncued."
          version_flag)
 
+let transition : C.BoilingFrog.transition =
+  match transition_flag with
+  | "gradual" -> Gradual
+  | "direct" -> Direct
+  | other ->
+    failwith
+      (Printf.sprintf
+         "Unknown -transition_flag “%s”. Must be one of: gradual, direct"
+         other)
+
 let task : task =
   match task_flag with
   | "unstructured" -> Unstructured { n_ctxs; stickiness; stay_at_least }
   | "savings" -> Savings
-  | "boilingfrog" -> BoilingFrog { angle_step; steps_max }
+  | "boilingfrog" -> BoilingFrog { angle_step; steps_max; transition }
   | "recovery" -> Recovery { tev; tneg }
   | other ->
     failwith
@@ -56,6 +80,45 @@ let boundary_sampling : Task_typ.boundary_sampling =
     failwith
       (Printf.sprintf
          "Unknown -boundary flag “%s”. Must be one of: simple, complex"
+         other)
+
+let logits_compute : logits_compute =
+  match logits_flag with
+  | "in_out" -> `in_out
+  | "only_in" -> `only_in
+  | other ->
+    failwith
+      (Printf.sprintf "Unknown -logits_flag “%s”. Must be one of: in_out, only_in" other)
+
+let feedback_type : feedback_type =
+  match feedback_flag with
+  | "r_one_hot" -> `r_one_hot
+  | "r" -> `r
+  | "dr" -> `dr
+  | "ur" -> `ur
+  | "udr" -> `udr
+  | other ->
+    failwith
+      (Printf.sprintf
+         "Unknown -feedback_flag “%s”. Must be one of: one_hot, r, dr, ur, udr"
+         other)
+
+let dr_type =
+  match dr_flag with
+  | "baseline" -> `baseline
+  | "expected" -> `expected
+  | other ->
+    failwith
+      (Printf.sprintf "Unknown -dr_flag “%s”. Must be one of: baseline, expected." other)
+
+let non_linearity_fn =
+  match non_linearity_flag with
+  | "relu" -> `relu
+  | "tanh" -> `tanh
+  | other ->
+    failwith
+      (Printf.sprintf
+         "Unknown -non_linearity_flag “%s”. Must be one of: relu, tanh."
          other)
 
 (*returns the tensor value but without tracking the gradients*)
@@ -81,7 +144,9 @@ module M = struct
 
   let times = List.range 0 t_max
   let ones_tensor size = Tensor.ones ~kind:base.kind ~device:base.device [ size; 1 ]
-  let zeros_tensor size = Tensor.zeros ~kind:base.kind ~device:base.device [ size; 1 ]
+
+  let zeros_tensor ~batch_size size =
+    Tensor.zeros ~kind:base.kind ~device:base.device [ batch_size; size ]
 
   let compute_change ~ctx_prev ~ctx_now =
     let diff = Tensor.ne_tensor ctx_prev ctx_now in
@@ -123,15 +188,7 @@ module M = struct
     in
     y, dy
 
-  let one_step
-        ~prms
-        ~(version : version)
-        ~data
-        ~state
-        ~(feedback : Maths.t option)
-        ~simulate
-        t
-    =
+  let one_step ~prms ~(version : version) ~data ~state ~(feedback : Maths.t option) t =
     let open Task in
     let open Maths in
     (*extracts size of hidden state h*)
@@ -168,7 +225,7 @@ module M = struct
         let onehot = Tensor.one_hot ctx_flat ~num_classes:n_ctxs in
         Tensor.cat ~dim:1 [ stimulus; onehot ]
       | `uncued ->
-        let zeros = zeros_tensor batch_size in
+        let zeros = zeros_tensor ~batch_size n_ctxs in
         Tensor.cat ~dim:1 [ stimulus; zeros ]
     in
     (* ----------------- finished cued task logic ----------------- *)
@@ -192,11 +249,16 @@ module M = struct
       (*let norm = sum_dim ~dim:(Some [ 1 ]) ~keepdim:true (sqr movement) |> sqrt in*)
       (*let new_movement = movement / norm in*)
       (* category vote is given by movement *)
+      let boundary =
+        match logits_compute with
+        | `in_out -> out_boundary
+        | `only_in -> in_boundary
+      in
       let logits =
-        einsum [ const out_boundary, "mi"; movement, "mi" ] "m"
-        |> reshape ~shape:[ -1; 1 ]
+        einsum [ const boundary, "mi"; movement, "mi" ] "m" |> reshape ~shape:[ -1; 1 ]
       in
       let logits_ = primal_detach logits in
+      let exp_reward = Some (Maths.sigmoid logits) in
       let choices = Tensor.(f 0.5 * (f 1. + sign logits_)) |> to_int_tensor in
       let labels = Tensor.detach label |> to_int_tensor in
       let equivalence =
@@ -205,35 +267,55 @@ module M = struct
         |> const
       in
       let reward =
-        if simulate
-        then (
-          (* extract the single scalar in ctx_now: *)
-          let ctx = Owl.Dense.Matrix.Generic.get data.ctxs.ids t 0 in
-          if ctx = -1
-          then None
-          else
-            (* computes reward by comparing element-wise the choices and the labels *)
-            Some equivalence)
+        (* extract the single scalar in ctx_now: *)
+        let ctx = Owl.Dense.Matrix.Generic.get data.ctxs.ids t 0 in
+        if ctx = -1
+        then None
         else
-          (* fallback reward when not simulating *)
+          (* computes reward by comparing element-wise the choices and the labels *)
           Some equivalence
       in
-      reward, (movement, logits, equivalence)
+      reward, exp_reward, (movement, logits, equivalence)
     in
     (* update the state of the RNN (which includes running some reward-based plasticity on some of its own weights *)
     (*feedback from previous timestep is fed into current update, and new feedback is returned*)
     let return =
-      R.update ~prms ~feedback ~stimulus:(const cued_stimulus) ~reward_fun state
+      R.update
+        ~prms
+        ~feedback
+        ~stimulus:(const cued_stimulus)
+        ~reward_fun
+        ~dr_type
+        ~non_linearity_fn
+        state
     in
     let feedback =
-      if simulate
-      then (
-        (* extract the single scalar in ctx_now: *)
-        let ctx = Owl.Dense.Matrix.Generic.get data.ctxs.ids t 0 in
-        if ctx <> -1 then return.reward else None)
-      else
-        (* not simulating - always return Some reward *)
-        return.reward
+      (* extract the single scalar in ctx_now: *)
+      let ctx = Owl.Dense.Matrix.Generic.get data.ctxs.ids t 0 in
+      if ctx = -1
+      then None
+      else (
+        let r = Option.value_exn return.reward in
+        let er = Option.value_exn return.exp_reward in
+        let o = return.output in
+        let value =
+          match feedback_type with
+          | `r_one_hot ->
+            let r_det = primal_detach r in
+            let ones_t = Tensor.(ones_like r_det) in
+            let inv = Tensor.(ones_t - r_det) in
+            Tensor.(cat ~dim:1 [ r_det; inv ] |> const)
+          | `r -> r
+          | `dr -> r - er
+          | `ur -> Tensor.cat ~dim:1 [ primal_detach o; primal_detach r ] |> const
+          | `udr -> Tensor.cat ~dim:1 [ primal_detach o; primal_detach (r - er) ] |> const
+        in
+        (*let arr =
+          Tensor.to_bigarray ~kind:Bigarray.float32 (primal_detach value)
+          |> Owl.Dense.Matrix.S.to_arrays
+        in*)
+        (*Convenience.print [%message (arr : float array array)];*)
+        Some value)
     in
     return, label, feedback
 
@@ -244,7 +326,6 @@ module M = struct
     (*essentially it retrieves batch size*)
     let batch_size = List.nth_exn (Tensor.shape data.stimuli) 1 in
     let state = R.init_state { batch_size } prms in
-    let simulate = false in
     let _, _, loss, ggn =
       List.fold
         times
@@ -253,7 +334,7 @@ module M = struct
           (*step for automatic memory management to free unused memory*)
           Stdlib.Gc.major ();
           let return, label, feedback =
-            one_step ~prms ~version ~data ~state ~feedback ~simulate t
+            one_step ~prms ~version ~data ~state ~feedback t
           in
           (* collateral info contained movement and logits *)
           let _, logits, equivalence = return.collateral_info in
@@ -319,18 +400,35 @@ module M = struct
     let open Maths in
     let batch_size = List.nth_exn (Tensor.shape data.stimuli) 1 in
     let state = R.init_state { batch_size } prms in
-    let simulate = true in
-    let _, _, accs, baselines, acts, movs, outputs =
+    let _, _, accs, baselines, acts, movs, outputs, exp_rewards, rewards =
       List.fold
         times
-        ~init:(state, None, [], [], [], [], [])
-        ~f:(fun (state, feedback, accs, baselines, acts, movs, outputs) t ->
+        ~init:(state, None, [], [], [], [], [], [], [])
+        ~f:
+          (fun
+            (state, feedback, accs, baselines, acts, movs, outputs, exp_rewards, rewards)
+            t
+          ->
           Stdlib.Gc.major ();
-          let return, _, feedback =
-            one_step ~prms ~version ~data ~state ~feedback ~simulate t
-          in
-          let output = primal return.output in
+          let return, _, feedback = one_step ~prms ~version ~data ~state ~feedback t in
+          let output = primal (reshape return.output ~shape:[ 1; batch_size ]) in
           let movement, _, equivalence = return.collateral_info in
+          let reward =
+            primal
+              (reshape
+                 (Option.value
+                    return.reward
+                    ~default:(const (Tensor.neg (ones_tensor batch_size))))
+                 ~shape:[ 1; batch_size ])
+          in
+          let exp_reward =
+            primal
+              (reshape
+                 (Option.value
+                    return.exp_reward
+                    ~default:(const (Tensor.neg (ones_tensor batch_size))))
+                 ~shape:[ 1; batch_size ])
+          in
           let coord_movement = primal movement in
           let acc = Tensor.mean (primal_detach equivalence) |> Tensor.to_float0_exn in
           let baseline = primal (reshape return.baseline ~shape:[ 1; batch_size ]) in
@@ -346,7 +444,9 @@ module M = struct
           , baseline :: baselines
           , act :: acts
           , coord_movement :: movs
-          , output :: outputs ))
+          , output :: outputs
+          , exp_reward :: exp_rewards
+          , reward :: rewards ))
     in
     let out_boundaries =
       data.active_out_boundaries
@@ -385,5 +485,25 @@ module M = struct
       |> Tensor.concatenate ~dim:0
       |> Tensor.to_bigarray ~kind:base.ba_kind
     in
-    accs, baselines, acts, movs, out_boundaries, in_boundaries, stimuli, channels, outputs
+    let exp_rewards =
+      List.rev exp_rewards
+      |> Tensor.concatenate ~dim:0
+      |> Tensor.to_bigarray ~kind:base.ba_kind
+    in
+    let rewards =
+      List.rev rewards
+      |> Tensor.concatenate ~dim:0
+      |> Tensor.to_bigarray ~kind:base.ba_kind
+    in
+    ( accs
+    , baselines
+    , acts
+    , movs
+    , out_boundaries
+    , in_boundaries
+    , stimuli
+    , channels
+    , outputs
+    , exp_rewards
+    , rewards )
 end

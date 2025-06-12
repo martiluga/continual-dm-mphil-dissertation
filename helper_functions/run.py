@@ -8,6 +8,7 @@ import wandb
 import signal
 from .custom_metrics import get_metrics_results
 from .utils import get_parent_dir, save_to_json, make_folder_unique, clean_line, make_folder
+from .auto_plots import generate_plots
 
 # defining functions
 # build dune command with arguments provided as input
@@ -157,6 +158,12 @@ def parse_duneproj_args(remaining_argv):
     parser.add_argument("--steps_max", required=False, default=None, type=int, help="Number of steps to be during gradual effect.")
     parser.add_argument("--run_flag", required=False, default="train", type=str, help="Type of run to be done -- either train or sim.")
     parser.add_argument("--boundary_flag", required=False, default="complex", type=str, help="Simple or complex version of boundary type sampling.")
+    parser.add_argument("--transition_flag", required=False, default="direct", type=str, help="Diret or gradual version of boiling frog.")
+    parser.add_argument("--logits_flag", required=False, default="in_out", type=str, help="Whether in_out or only_in boundaries should be considered.")
+    parser.add_argument("--feedback_flag", required=False, default='r', help="Feedback can be either r, dr, ur, r_one_hot or udr. Default is r.")
+    parser.add_argument("--fb_dim", required=False, default=1, help="Feedback dimensions. Default is 1.")
+    parser.add_argument("--dr_flag", required=False, default='baseline', help="Type of dr to be computed: options are baseline or expected.")
+    parser.add_argument("--non_linearity_flag", required=False, default='relu', help="Type of non-linearity to be computed: it can be either relu or tanh, with relu as default.")
     return parser.parse_args(remaining_argv)
 
 # parse arguments that we do not want to add to dune project run

@@ -38,18 +38,18 @@ let get_batch ~coherence =
   | `coherent -> 1
   | `random bs -> bs
 
-let get_out_boundaries ~boundary_sampling ~in_boundaries n_ctxs =
-  let batch_size = (Arr.shape in_boundaries).(0) in
-  let out_boundaries =
+let get_boundaries ~boundary_sampling ~ref_boundaries n_ctxs =
+  let batch_size = (Arr.shape ref_boundaries).(0) in
+  let out =
     match boundary_sampling with
     | `simple ->
       (* simple sampling: reuse the same boundaries *)
-      in_boundaries
+      ref_boundaries
     | `complex ->
       (* anything else: draw a fresh set *)
       random_on_circle [ batch_size; n_ctxs ]
   in
-  out_boundaries
+  out
 
 module Context_transitions = struct
   (* Completely random, unstructured, discrete context transitions *)
@@ -96,8 +96,9 @@ module Context_transitions = struct
           done
         done;
       let in_boundaries = random_on_circle [ batch_size; params.n_ctxs ] in
+      let ref_boundaries = in_boundaries in
       let out_boundaries =
-        get_out_boundaries ~boundary_sampling ~in_boundaries params.n_ctxs
+        get_boundaries ~boundary_sampling ~ref_boundaries params.n_ctxs
       in
       let device = base.device in
       { coherence
@@ -129,7 +130,8 @@ module Context_transitions = struct
         done
       done;
       let in_boundaries = random_on_circle [ batch_size; n_ctxs ] in
-      let out_boundaries = get_out_boundaries ~boundary_sampling ~in_boundaries n_ctxs in
+      let ref_boundaries = in_boundaries in
+      let out_boundaries = get_boundaries ~boundary_sampling ~ref_boundaries n_ctxs in
       let device = base.device in
       { coherence
       ; n_ctxs
@@ -143,27 +145,37 @@ module Context_transitions = struct
 
   (* boiling frog with half turn (pi) in output *)
   module BoilingFrog = struct
+    type transition =
+      | Gradual
+      | Direct
+
     type params =
       { angle_step : float (* defines by how much it increases *)
       ; steps_max : int (* defines length of the gradual transition *)
+      ; transition : transition
       }
 
     (* Generate a random float in 0 to 360 *)
-    let random_angle () = Random.int 360
+    let random_angle () = Random.float 360.0
     let convert_deg_to_rad deg = deg *. Float.pi /. 180.0
 
     (* Given an angle theta, return (cos theta, sin theta) *)
     let coords_of_angle theta = Float.(cos theta, sin theta)
+    let angle_of_coords x y = Owl_maths.(atan2 y x)
 
     (*batch size is a positional input, while others are labeled inputs*)
     (*labeled must be called by the name, positional must go at the end and order must be respected*)
     (*all inputs are required too*)
     let sample ~params ~coherence ~boundary_sampling ~t_max ~batch_size =
       (* change this accordingly *)
-      let init_angle = random_angle () in
+      let init_vector = random_on_circle [ batch_size ] in
+      let x = Arr.get_slice [ []; [ 0 ] ] init_vector in
+      let y = Arr.get_slice [ []; [ 1 ] ] init_vector in
+      let init_angle = Arr.(map2 Owl_maths.atan2 y x |> to_array) in
+      (*let init_angle = Array.init batch_size ~f:(fun _ -> random_angle ()) in*)
       (* increase one degree at a time *)
       let ctx_length = (t_max - params.steps_max) / 2 in
-      let n_ctxs = ctx_length + 1 in
+      let n_ctxs = params.steps_max + 1 in
       let starts = Array.init batch_size ~f:(fun _ -> 0) in
       let ctxs = Owl.Dense.Matrix.Generic.create Bigarray.int t_max batch_size 0 in
       let out_boundaries = Arr.zeros [| batch_size; n_ctxs; 2 |] in
@@ -173,16 +185,20 @@ module Context_transitions = struct
           let c =
             if t < ctx_length || t > ctx_length + params.steps_max
             then 0
-            else starts.(i) + t - ctx_length
+            else (
+              match params.transition with
+              | Direct -> starts.(i) + params.steps_max (* last context *)
+              | Gradual -> starts.(i) + t - ctx_length)
           in
-          let angle_deg = Float.((of_int c * params.angle_step) + of_int init_angle) in
+          let angle_deg = Float.((of_int c * params.angle_step) + init_angle.(i)) in
           let x, y = coords_of_angle (convert_deg_to_rad angle_deg) in
           Owl.Dense.Matrix.Generic.set ctxs t i c;
           Arr.set out_boundaries [| i; c; 0 |] x;
           Arr.set out_boundaries [| i; c; 1 |] y
         done
       done;
-      let in_boundaries = random_on_circle [ batch_size; n_ctxs ] in
+      let ref_boundaries = out_boundaries in
+      let in_boundaries = get_boundaries ~boundary_sampling ~ref_boundaries n_ctxs in
       let device = base.device in
       { coherence
       ; n_ctxs
@@ -239,7 +255,8 @@ module Context_transitions = struct
         done
       done;
       let in_boundaries = random_on_circle [ batch_size; n_ctxs ] in
-      let out_boundaries = get_out_boundaries ~boundary_sampling ~in_boundaries n_ctxs in
+      let ref_boundaries = in_boundaries in
+      let out_boundaries = get_boundaries ~boundary_sampling ~ref_boundaries n_ctxs in
       let device = base.device in
       { coherence
       ; n_ctxs
@@ -280,17 +297,11 @@ let episodes ~ctxs batch_size =
   (*set active boundaries*)
   for t = 0 to ctxs.t_max - 1 do
     for i = 0 to batch_size - 1 do
-      let ii =
-        (*again matching ctx_kind as 0 with coherent an sample number in batch size*)
-        match ctxs.coherence with
-        | `coherent -> i
-        | `random _ -> i
-      in
-      let ctx = Owl.Dense.Matrix.Generic.get ctxs.ids t ii in
+      let ctx = Owl.Dense.Matrix.Generic.get ctxs.ids t i in
       (*look up that sample’s active input/output boundaries for the given context*)
       (*make sure each context has its own randomly generated input and output boundary*)
-      let in_boundary = Mat.get_slice [ [ ii ]; [ ctx ] ] in_boundaries in
-      let out_boundary = Mat.get_slice [ [ ii ]; [ ctx ] ] out_boundaries in
+      let in_boundary = Mat.get_slice [ [ i ]; [ ctx ] ] in_boundaries in
+      let out_boundary = Mat.get_slice [ [ i ]; [ ctx ] ] out_boundaries in
       Mat.(set_slice [ [ t ]; [ i ] ] active_in_boundaries in_boundary);
       Mat.(set_slice [ [ t ]; [ i ] ] active_out_boundaries out_boundary)
     done

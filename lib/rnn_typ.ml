@@ -11,13 +11,18 @@ module type T = sig
 
   type 'a return
   type stimulus
+  type dr_type
+  type non_linearity_fn
   type feedback
 
   val update
     :  prms:P.M.t
     -> feedback:feedback
     -> stimulus:stimulus
-    -> reward_fun:(Maths.t -> Maths.t option * (Maths.t * Maths.t * Maths.t))
+    -> reward_fun:
+         (Maths.t -> Maths.t option * Maths.t option * (Maths.t * Maths.t * Maths.t))
+    -> dr_type:dr_type
+    -> non_linearity_fn:non_linearity_fn
     -> Maths.t state
     -> Maths.t return
 

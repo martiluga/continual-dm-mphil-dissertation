@@ -371,36 +371,44 @@ def parse_data_args():
     parser.add_argument("--select_batch", type=int, default=128, help="Need to select a batch to observe.")
     return parser.parse_args()
 
-# main script function
-# TODO: make slightly more generalizable
-if __name__ == "__main__":
+# generate all plots
+def generate_plots():
     args = parse_data_args()
     # default args
     folder_path = make_folder_unique(args.results_folder + "/" + args.plots_folder)
 
-    # TODO: Make it more modular
-    # TODO: make this better so I don't have to call it several times
-    df_accs = get_clean_df(args.results_folder+"/acc", sep=args.sep)
-    df_ctxs = get_clean_df(args.results_folder+"/ctxs", sep=args.sep)
-    df_stimulus = get_clean_df(args.results_folder+"/stimuli", sep=args.sep)
-    df_inboundaries = get_clean_df(args.results_folder+"/active_in_boundaries", sep=args.sep)
-    df_outboundaries = get_clean_df(args.results_folder+"/active_out_boundaries", sep=args.sep)
+    try:
+        # TODO: Make it more modular
+        # choose plot type
+        if 'ctxs_acc' in args.type_plot or 'all' in args.type_plot:
+            df_accs = get_clean_df(args.results_folder+"/acc", sep=args.sep)
+            df_ctxs = get_clean_df(args.results_folder+"/ctxs", sep=args.sep)
+            plot_ctxs_acc(df_ctxs.iloc[:,args.select_batch], df_accs, folder_path)
 
-    # choose plot type
-    if 'ctxs_acc' in args.type_plot or 'all' in args.type_plot:
-        plot_ctxs_acc(df_ctxs.iloc[:,args.select_batch], df_accs, folder_path)
-    for name in args.filenames:
-        df = get_clean_df(args.results_folder+"/"+name, sep=args.sep)
-        timesteps = get_default_timesteps(args)
-        if 'hist_angles' in args.type_plot or 'all' in args.type_plot:
-            plot_histogram_angles(df, timesteps=timesteps, folder_path=folder_path, name=name)
-        if 'polar_2d_hist' in args.type_plot or 'all' in args.type_plot:
-            plot_polar_2dhistogram(df, timesteps=timesteps, folder_path=folder_path, name=name)
-        if 'polar_2d_boundaries' in args.type_plot or 'all' in args.type_plot:
-            plot_polar_2d_boundaries(df, df_stimulus, df_inboundaries, df_outboundaries,
-                                     select_batch=args.select_batch, timesteps=timesteps,
-                                     folder_path=folder_path, name=name)
-        if '3d_hist' in args.type_plot or 'all' in args.type_plot:
-            plot_3d_histogram_angles(df, folder_path=folder_path, name=name)
-        if 'animate_polar_2d' in args.type_plot or 'all' in args.type_plot:
-            animate_polar_histogram(df, name=name, folder_path=folder_path, max_frames=50)
+        for name in args.filenames:
+            df = get_clean_df(args.results_folder+"/"+name, sep=args.sep)
+            timesteps = get_default_timesteps(args)
+            if 'hist_angles' in args.type_plot or 'all' in args.type_plot:
+                plot_histogram_angles(df, timesteps=timesteps, folder_path=folder_path, name=name)
+            if 'polar_2d_hist' in args.type_plot or 'all' in args.type_plot:
+                plot_polar_2dhistogram(df, timesteps=timesteps, folder_path=folder_path, name=name)
+            if 'polar_2d_boundaries' in args.type_plot or 'all' in args.type_plot:
+                df_stimulus = get_clean_df(args.results_folder+"/stimuli", sep=args.sep)
+                df_inboundaries = get_clean_df(args.results_folder+"/active_in_boundaries", sep=args.sep)
+                df_outboundaries = get_clean_df(args.results_folder+"/active_out_boundaries", sep=args.sep)
+                plot_polar_2d_boundaries(df, df_stimulus, df_inboundaries, df_outboundaries,
+                                        select_batch=args.select_batch, timesteps=timesteps,
+                                        folder_path=folder_path, name=name)
+            if '3d_hist' in args.type_plot or 'all' in args.type_plot:
+                plot_3d_histogram_angles(df, folder_path=folder_path, name=name)
+            if 'animate_polar_2d' in args.type_plot or 'all' in args.type_plot:
+                animate_polar_histogram(df, name=name, folder_path=folder_path, max_frames=50)
+                
+    except Exception as e:
+        print("An error occurred during plot generation:")
+        print(f"{type(e).__name__}: {e}")
+
+# main script function
+# TODO: make slightly more generalizable
+if __name__ == "__main__":
+    generate_plots()

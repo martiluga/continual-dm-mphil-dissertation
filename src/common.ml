@@ -6,7 +6,6 @@ open Typ
 open Args
 module A = Owl.Dense.Matrix.Generic
 module Sys = Stdlib.Sys
-(*open Sofo*)
 
 type version =
   [ `cued_change
@@ -128,7 +127,7 @@ let to_ba = Tensor.to_bigarray ~kind:base.ba_kind
 (* instantiate the RNN module *)
 module R = Rnn.Vanilla.Make (struct
     let dim = dim
-    let in_dim = in_dim (* adding one bc inputs are 3D if cued *)
+    let in_dim = in_dim
     let out_dim = out_dim
     let fb_dim = fb_dim
     let seed = seed
@@ -258,7 +257,7 @@ module M = struct
         einsum [ const boundary, "mi"; movement, "mi" ] "m" |> reshape ~shape:[ -1; 1 ]
       in
       let logits_ = primal_detach logits in
-      let exp_reward = Some (Maths.sigmoid logits) in
+      let exp_reward = Some (Maths.sigmoid logits |> reshape ~shape:[ -1; 1 ]) in
       let choices = Tensor.(f 0.5 * (f 1. + sign logits_)) |> to_int_tensor in
       let labels = Tensor.detach label |> to_int_tensor in
       let equivalence =
@@ -411,7 +410,7 @@ module M = struct
           ->
           Stdlib.Gc.major ();
           let return, _, feedback = one_step ~prms ~version ~data ~state ~feedback t in
-          let output = primal (reshape return.output ~shape:[ 1; batch_size ]) in
+          let output = primal return.output in
           let movement, _, equivalence = return.collateral_info in
           let reward =
             primal

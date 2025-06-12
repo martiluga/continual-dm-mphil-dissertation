@@ -113,19 +113,26 @@ module Context_transitions = struct
 
   (* classic savings paradigm: A -> B -> A *)
   module Savings = struct
-    type params = unit
+    type params = { n_cycles : int }
 
     let n_ctxs = 2
 
-    let sample ~params:() ~coherence ~boundary_sampling ~t_max ~batch_size =
-      if t_max % 3 <> 0
-      then failwith "t_max should be a multiple of 3 for the savings paradigm";
-      let ctx_length = t_max / 3 in
+    let sample ~params ~coherence ~boundary_sampling ~t_max ~batch_size =
+      let n_segments = (2 * params.n_cycles) + 1 in
+      if t_max % n_segments <> 0
+      then
+        failwith
+          (Printf.sprintf
+             "for %d cycles you need t_max divisible by %d"
+             params.n_cycles
+             n_segments);
+      let ctx_length = t_max / n_segments in
       let starts = Array.init batch_size ~f:(fun _ -> Random.int 2) in
       let ctxs = Owl.Dense.Matrix.Generic.create Bigarray.int t_max batch_size 0 in
       for t = 0 to t_max - 1 do
+        let seg = t / ctx_length in
         for i = 0 to batch_size - 1 do
-          let c = (starts.(i) + (t / ctx_length)) % 2 in
+          let c = (starts.(i) + seg) % n_ctxs in
           Owl.Dense.Matrix.Generic.set ctxs t i c
         done
       done;

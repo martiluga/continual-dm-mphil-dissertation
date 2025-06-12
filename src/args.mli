@@ -27,3 +27,4 @@ val logits_flag : string
 val feedback_flag : string
 val dr_flag : string
 val non_linearity_flag : string
+val n_cycles : int

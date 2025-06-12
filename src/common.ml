@@ -18,7 +18,7 @@ module C = Task.Context_transitions
 
 type task =
   | Unstructured of C.Unstructured.params
-  | Savings
+  | Savings of C.Savings.params
   | BoilingFrog of C.BoilingFrog.params
   | Recovery of C.Recovery.params
 
@@ -61,7 +61,7 @@ let transition : C.BoilingFrog.transition =
 let task : task =
   match task_flag with
   | "unstructured" -> Unstructured { n_ctxs; stickiness; stay_at_least }
-  | "savings" -> Savings
+  | "savings" -> Savings { n_cycles }
   | "boilingfrog" -> BoilingFrog { angle_step; steps_max; transition }
   | "recovery" -> Recovery { tev; tneg }
   | other ->
@@ -166,8 +166,8 @@ module M = struct
     match which with
     | Unstructured params ->
       C.Unstructured.sample ~params ~coherence ~boundary_sampling ~t_max ~batch_size
-    | Savings ->
-      C.Savings.sample ~params:() ~coherence ~boundary_sampling ~t_max ~batch_size
+    | Savings params ->
+      C.Savings.sample ~params ~coherence ~boundary_sampling ~t_max ~batch_size
     | BoilingFrog params ->
       C.BoilingFrog.sample ~params ~coherence ~boundary_sampling ~t_max ~batch_size
     | Recovery params ->
@@ -257,7 +257,10 @@ module M = struct
         einsum [ const boundary, "mi"; movement, "mi" ] "m" |> reshape ~shape:[ -1; 1 ]
       in
       let logits_ = primal_detach logits in
-      let exp_reward = Some (Maths.sigmoid logits |> reshape ~shape:[ -1; 1 ]) in
+      (* this version computes more numerically stable logits *)
+      let exp_reward =
+        Some (Tensor.sigmoid logits_ |> Tensor.reshape ~shape:[ -1; 1 ] |> const)
+      in
       let choices = Tensor.(f 0.5 * (f 1. + sign logits_)) |> to_int_tensor in
       let labels = Tensor.detach label |> to_int_tensor in
       let equivalence =

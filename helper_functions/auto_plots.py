@@ -384,6 +384,10 @@ def generate_plots():
             df_accs = get_clean_df(args.results_folder+"/acc", sep=args.sep)
             df_ctxs = get_clean_df(args.results_folder+"/ctxs", sep=args.sep)
             plot_ctxs_acc(df_ctxs.iloc[:,args.select_batch], df_accs, folder_path)
+        
+        #if "vs" in args.type_plot or 'all' in args.type_plot:
+            #df_vs = get_clean_df(args.results_folder+"/vs", sep=args.sep)
+            #plot_vs()
 
         for name in args.filenames:
             df = get_clean_df(args.results_folder+"/"+name, sep=args.sep)

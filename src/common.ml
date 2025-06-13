@@ -227,6 +227,9 @@ module M = struct
         let zeros = zeros_tensor ~batch_size n_ctxs in
         Tensor.cat ~dim:1 [ stimulus; zeros ]
     in
+    let feed_stimulus =
+      if add_channel then Tensor.cat ~dim:1 [ cued_stimulus; channel ] else cued_stimulus
+    in
     (* ----------------- finished cued task logic ----------------- *)
     let label =
       (*computes dot product between stimulus and in_boundary*)
@@ -285,7 +288,7 @@ module M = struct
       R.update
         ~prms
         ~feedback
-        ~stimulus:(const cued_stimulus)
+        ~stimulus:(const feed_stimulus)
         ~reward_fun
         ~dr_type
         ~non_linearity_fn

@@ -44,7 +44,7 @@ let get_boundaries ~boundary_sampling ~ref_boundaries n_ctxs =
     match boundary_sampling with
     | `simple ->
       (* simple sampling: reuse the same boundaries *)
-      ref_boundaries
+      Arr.copy ref_boundaries
     | `complex ->
       (* anything else: draw a fresh set *)
       random_on_circle [ batch_size; n_ctxs ]
@@ -96,7 +96,7 @@ module Context_transitions = struct
           done
         done;
       let in_boundaries = random_on_circle [ batch_size; params.n_ctxs ] in
-      let ref_boundaries = in_boundaries in
+      let ref_boundaries = Arr.copy in_boundaries in
       let out_boundaries =
         get_boundaries ~boundary_sampling ~ref_boundaries params.n_ctxs
       in
@@ -137,7 +137,7 @@ module Context_transitions = struct
         done
       done;
       let in_boundaries = random_on_circle [ batch_size; n_ctxs ] in
-      let ref_boundaries = in_boundaries in
+      let ref_boundaries = Arr.copy in_boundaries in
       let out_boundaries = get_boundaries ~boundary_sampling ~ref_boundaries n_ctxs in
       let device = base.device in
       { coherence
@@ -165,6 +165,7 @@ module Context_transitions = struct
     (* Generate a random float in 0 to 360 *)
     let random_angle () = Random.float 360.0
     let convert_deg_to_rad deg = deg *. Float.pi /. 180.0
+    let convert_rad_to_deg rad = rad *. 180.0 /. Float.pi
 
     (* Given an angle theta, return (cos theta, sin theta) *)
     let coords_of_angle theta = Float.(cos theta, sin theta)
@@ -197,14 +198,17 @@ module Context_transitions = struct
               | Direct -> starts.(i) + params.steps_max (* last context *)
               | Gradual -> starts.(i) + t - ctx_length)
           in
-          let angle_deg = Float.((of_int c * params.angle_step) + init_angle.(i)) in
+          let angle_deg =
+            Float.((of_int c * params.angle_step) + convert_rad_to_deg init_angle.(i))
+          in
+          (*Convenience.print [%message (angle_deg : float)];*)
           let x, y = coords_of_angle (convert_deg_to_rad angle_deg) in
           Owl.Dense.Matrix.Generic.set ctxs t i c;
           Arr.set out_boundaries [| i; c; 0 |] x;
           Arr.set out_boundaries [| i; c; 1 |] y
         done
       done;
-      let ref_boundaries = out_boundaries in
+      let ref_boundaries = Arr.copy out_boundaries in
       let in_boundaries = get_boundaries ~boundary_sampling ~ref_boundaries n_ctxs in
       let device = base.device in
       { coherence
@@ -262,7 +266,7 @@ module Context_transitions = struct
         done
       done;
       let in_boundaries = random_on_circle [ batch_size; n_ctxs ] in
-      let ref_boundaries = in_boundaries in
+      let ref_boundaries = Arr.copy in_boundaries in
       let out_boundaries = get_boundaries ~boundary_sampling ~ref_boundaries n_ctxs in
       let device = base.device in
       { coherence
@@ -307,10 +311,10 @@ let episodes ~ctxs batch_size =
       let ctx = Owl.Dense.Matrix.Generic.get ctxs.ids t i in
       (*look up that sample’s active input/output boundaries for the given context*)
       (*make sure each context has its own randomly generated input and output boundary*)
-      let in_boundary = Mat.get_slice [ [ i ]; [ ctx ] ] in_boundaries in
-      let out_boundary = Mat.get_slice [ [ i ]; [ ctx ] ] out_boundaries in
-      Mat.(set_slice [ [ t ]; [ i ] ] active_in_boundaries in_boundary);
-      Mat.(set_slice [ [ t ]; [ i ] ] active_out_boundaries out_boundary)
+      let in_boundary = Mat.get_slice [ [ i ]; [ ctx ]; [] ] in_boundaries in
+      let out_boundary = Mat.get_slice [ [ i ]; [ ctx ]; [] ] out_boundaries in
+      Mat.(set_slice [ [ t ]; [ i ]; [] ] active_in_boundaries in_boundary);
+      Mat.(set_slice [ [ t ]; [ i ]; [] ] active_out_boundaries out_boundary)
     done
   done;
   { ctxs

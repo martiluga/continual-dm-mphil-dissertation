@@ -13,6 +13,7 @@ module type T = sig
   type stimulus
   type dr_type
   type non_linearity_fn
+  type plastic
   type feedback
 
   val update
@@ -23,6 +24,7 @@ module type T = sig
          (Maths.t -> Maths.t option * Maths.t option * (Maths.t * Maths.t * Maths.t))
     -> dr_type:dr_type
     -> non_linearity_fn:non_linearity_fn
+    -> plastic:bool
     -> Maths.t state
     -> Maths.t return
 

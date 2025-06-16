@@ -56,6 +56,7 @@ def plot_ctxs_acc(ctxs_df, accs_df, folder_path=None, cmap=plt.cm.viridis):
             start = i
     ax.plot(range(start, len(ctxs)), accs[start:], color=color_dict[ctxs[-1]])
 
+    ax.set_ylim([0.4,1])
     ax.set_xlabel("Timestep (t)")
     ax.set_ylabel("Accuracy")
     ax.set_title("Accuracy Colored by Context")
@@ -350,6 +351,48 @@ def plot_polar_2d_boundaries_vother(movement_df, stimuli_df, in_boundaries_df, o
 
     terminate_plt(folder_path, "plot_polar_2d_boundaries_v2")
 
+# plot value statistics over time
+def plot_vs(vs_df, folder_path=None, cmap=plt.cm.viridis):
+    use_latex()
+    vs = vs_df.to_numpy()
+    timesteps = np.arange(vs.shape[0])
+    
+    mean = np.mean(vs, axis=1)
+    std = np.std(vs, axis=1)
+    percentile_95 = np.percentile(vs, 95, axis=1)
+    percentile_5 = np.percentile(vs, 5, axis=1)
+    
+    plt.figure(figsize=(12, 6))
+    plt.plot(timesteps, mean, color=cmap(0.1), label='Mean', linewidth=2)
+    plt.fill_between(timesteps, mean - std, mean + std, 
+                   color=cmap(0.3), alpha=0.3, label='±1 Std')
+    plt.ylim([0.3, 1])
+    plt.fill_between(timesteps, percentile_5, percentile_95,
+                   color=cmap(0.3), alpha=0.3, label='5-95th Percentile')
+    
+    plt.xlabel('Timestep (t)')
+    plt.ylabel('Baseline Reward Value')
+    plt.title('Value Statistics Over Time')
+    plt.legend()
+    plt.grid(True, alpha=0.3)
+    
+    terminate_plt(folder_path, "plot_vs_stats")
+
+# plot value distribution heatmap
+def plot_vs_heatmap(vs_df, folder_path=None, cmap=plt.cm.viridis):
+    use_latex()
+    vs = vs_df.to_numpy()
+    plt.figure(figsize=(12, 6))
+    im = plt.imshow(vs.T, aspect='auto', cmap=cmap,
+                  extent=[0, vs.shape[0], 0, vs.shape[1]])
+    
+    plt.colorbar(im).set_label('Expected Value')
+    plt.xlabel('Timestep (t)')
+    plt.ylabel('Batch Index') 
+    plt.title('Value Distribution Across Time')
+    
+    terminate_plt(folder_path, "plot_vs_heatmap")
+
 # get timesteps
 def get_default_timesteps(args):
     default_timesteps = [300, 700, 1100]
@@ -385,9 +428,10 @@ def generate_plots():
             df_ctxs = get_clean_df(args.results_folder+"/ctxs", sep=args.sep)
             plot_ctxs_acc(df_ctxs.iloc[:,args.select_batch], df_accs, folder_path)
         
-        #if "vs" in args.type_plot or 'all' in args.type_plot:
-            #df_vs = get_clean_df(args.results_folder+"/vs", sep=args.sep)
-            #plot_vs()
+        if "vs" in args.type_plot or 'all' in args.type_plot:
+            df_vs = get_clean_df(args.results_folder+"/vs", sep=args.sep)
+            plot_vs(df_vs, folder_path)
+            plot_vs_heatmap(df_vs, folder_path)
 
         for name in args.filenames:
             df = get_clean_df(args.results_folder+"/"+name, sep=args.sep)

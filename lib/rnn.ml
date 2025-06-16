@@ -74,6 +74,7 @@ module Vanilla = struct
      and type feedback = feedback
      and type dr_type = dr_type
      and type non_linearity_fn = non_linearity_fn
+     and type plastic = bool
      and type stimulus = stimulus = struct
     open X
     module P = P
@@ -84,6 +85,7 @@ module Vanilla = struct
     type nonrec feedback = feedback
     type nonrec dr_type = dr_type
     type nonrec non_linearity_fn = non_linearity_fn
+    type nonrec plastic = bool
     type nonrec stimulus = stimulus
 
     let () =
@@ -146,6 +148,7 @@ module Vanilla = struct
           ~reward_fun
           ~(dr_type : dr_type)
           ~(non_linearity_fn : non_linearity_fn)
+          ~(plastic : bool)
           state
       =
       let open Maths in
@@ -201,17 +204,20 @@ module Vanilla = struct
         sigmoid (b + (a *@ prms.err_weights_post))
       in
       let output_weights =
-        let gamma = sigmoid prms.weight_decay in
-        einsum [ gamma, "a"; state.output_weights, "mkj" ] "mkj"
-        + einsum
-            [ dr, "mi" (* reward - baseline *)
-            ; output, "mj" (* post-synaptic activity *)
-            ; a, "mk" (* pre-synaptic activity *)
-            ; post_learning_rates, "mj" (* post-synaptic learning rates *)
-            ; pre_learning_rates, "mk" (* pre-synaptic learning rates *)
-            ; prms.learning_rate, "a" (* overall learning rate *)
-            ]
-            "mkj"
+        if plastic
+        then (
+          let gamma = sigmoid prms.weight_decay in
+          einsum [ gamma, "a"; state.output_weights, "mkj" ] "mkj"
+          + einsum
+              [ dr, "mi" (* reward - baseline *)
+              ; output, "mj" (* post-synaptic activity *)
+              ; a, "mk" (* pre-synaptic activity *)
+              ; post_learning_rates, "mj" (* post-synaptic learning rates *)
+              ; pre_learning_rates, "mk" (* pre-synaptic learning rates *)
+              ; prms.learning_rate, "a" (* overall learning rate *)
+              ]
+              "mkj")
+        else state.output_weights
       in
       (*let output_weights =
       output_weights / sqrt (sum_dim ~dim:(Some [ 1 ]) ~keepdim:true (sqr output_weights))

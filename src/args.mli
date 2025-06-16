@@ -29,3 +29,5 @@ val dr_flag : string
 val non_linearity_flag : string
 val n_cycles : int
 val add_channel : bool
+val plastic : bool
+val reinit_weights : bool

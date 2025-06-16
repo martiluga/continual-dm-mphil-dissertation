@@ -6,6 +6,7 @@ open Typ
 open Args
 module A = Owl.Dense.Matrix.Generic
 module Sys = Stdlib.Sys
+open Sofo
 
 type version =
   [ `cued_change
@@ -284,6 +285,8 @@ module M = struct
     in
     (* update the state of the RNN (which includes running some reward-based plasticity on some of its own weights *)
     (*feedback from previous timestep is fed into current update, and new feedback is returned*)
+    (*Convenience.print [%message (plastic : bool)];
+    Convenience.print [%message (reinit_weights : bool)];*)
     let return =
       R.update
         ~prms
@@ -292,6 +295,7 @@ module M = struct
         ~reward_fun
         ~dr_type
         ~non_linearity_fn
+        ~plastic
         state
     in
     let feedback =
@@ -415,6 +419,25 @@ module M = struct
             t
           ->
           Stdlib.Gc.major ();
+          (* code that reinitialises weights if there is a context change *)
+          let state =
+            if reinit_weights && t > 0
+            then (
+              let ctx_now =
+                Tensor.of_bigarray ~device:base.device data.ctxs.ids
+                |> at_time Int.(t) ~shape:[ batch_size; 1 ]
+              in
+              let ctx_prev =
+                Tensor.of_bigarray ~device:base.device data.ctxs.ids
+                |> at_time Int.(t - 1) ~shape:[ batch_size; 1 ]
+              in
+              let ctx_diff = compute_change ~ctx_prev ~ctx_now in
+              let diff =
+                Tensor.sum ctx_diff |> Tensor.to_float0_exn |> Float.( <> ) 0.0
+              in
+              if diff then R.init_state { batch_size } prms else state)
+            else state
+          in
           let return, _, feedback = one_step ~prms ~version ~data ~state ~feedback t in
           let output = primal return.output in
           let movement, _, equivalence = return.collateral_info in

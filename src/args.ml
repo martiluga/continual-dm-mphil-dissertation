@@ -35,3 +35,5 @@ let dr_flag = Cmdargs.(get_string "-dr_flag" |> default "baseline")
 let non_linearity_flag = Cmdargs.(get_string "-non_linearity_flag" |> default "relu")
 let n_cycles = Cmdargs.(get_int "-n_cycles" |> default 4)
 let add_channel = Cmdargs.(get_bool "-add_channel" |> default false)
+let plastic = Cmdargs.(get_bool "-no_plastic" |> default false) |> not
+let reinit_weights = Cmdargs.(get_bool "-reinit_weights" |> default false)

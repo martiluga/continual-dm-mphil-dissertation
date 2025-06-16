@@ -166,6 +166,8 @@ def parse_duneproj_args(remaining_argv):
     parser.add_argument("--non_linearity_flag", required=False, default='relu', help="Type of non-linearity to be computed: it can be either relu or tanh, with relu as default.")
     parser.add_argument("--n_cycles", type=int, required=False, default=4, help="Number of cycles to repeat savings.")
     parser.add_argument("--add_channel", action="store_true", help="If provided, feed channels to input.")
+    parser.add_argument("--no_plastic", dest="no_plastic", action="store_true")
+    parser.add_argument("--reinit_weights", dest="reinit_weights", action="store_true", help="Reinitialize weights if this flag is set.")
     return parser.parse_args(remaining_argv)
 
 # parse arguments that we do not want to add to dune project run

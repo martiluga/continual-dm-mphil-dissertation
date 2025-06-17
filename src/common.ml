@@ -6,7 +6,6 @@ open Typ
 open Args
 module A = Owl.Dense.Matrix.Generic
 module Sys = Stdlib.Sys
-open Sofo
 
 type version =
   [ `cued_change
@@ -128,6 +127,7 @@ let to_ba = Tensor.to_bigarray ~kind:base.ba_kind
 (* instantiate the RNN module *)
 module R = Rnn.Vanilla.Make (struct
     let dim = dim
+    let non_linearity_fn = non_linearity_fn
     let in_dim = in_dim
     let out_dim = out_dim
     let fb_dim = fb_dim
@@ -294,7 +294,6 @@ module M = struct
         ~stimulus:(const feed_stimulus)
         ~reward_fun
         ~dr_type
-        ~non_linearity_fn
         ~plastic
         state
     in
@@ -425,7 +424,7 @@ module M = struct
             then (
               let ctx_now =
                 Tensor.of_bigarray ~device:base.device data.ctxs.ids
-                |> at_time Int.(t) ~shape:[ batch_size; 1 ]
+                |> at_time t ~shape:[ batch_size; 1 ]
               in
               let ctx_prev =
                 Tensor.of_bigarray ~device:base.device data.ctxs.ids

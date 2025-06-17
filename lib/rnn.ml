@@ -62,6 +62,7 @@ module Vanilla = struct
   (* building model *)
   module Make (X : sig
       val dim : int
+      val non_linearity_fn : non_linearity_fn
       val in_dim : int
       val out_dim : int
       val fb_dim : int
@@ -147,7 +148,6 @@ module Vanilla = struct
           ~stimulus
           ~reward_fun
           ~(dr_type : dr_type)
-          ~(non_linearity_fn : non_linearity_fn)
           ~(plastic : bool)
           state
       =
@@ -233,7 +233,12 @@ module Vanilla = struct
     (* some sensible initialisation of the parameters *)
     let init () =
       let z = Float.(1. / sqrt (of_int dim)) in
-      { bias = Prms.free (uniform ~a:0. ~b:2. [ dim ])
+      let bias =
+        match (non_linearity_fn : non_linearity_fn) with
+        | `relu -> Prms.free (uniform ~a:0. ~b:2. [ dim ])
+        | `tanh -> Prms.free (constant 0. [ dim ])
+      in
+      { bias
       ; recurrent_weights = Prms.free (gaussian ~sigma:Float.(0.4 * z) [ dim; dim ])
       ; input_weights = Prms.free (gaussian ~sigma:1.0 [ in_dim; dim ])
       ; output_weights_init = Prms.free (gaussian ~sigma:z [ dim; out_dim ])

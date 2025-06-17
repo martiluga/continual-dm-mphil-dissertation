@@ -23,7 +23,6 @@ module type T = sig
     -> reward_fun:
          (Maths.t -> Maths.t option * Maths.t option * (Maths.t * Maths.t * Maths.t))
     -> dr_type:dr_type
-    -> non_linearity_fn:non_linearity_fn
     -> plastic:bool
     -> Maths.t state
     -> Maths.t return

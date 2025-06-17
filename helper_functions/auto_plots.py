@@ -4,10 +4,11 @@ import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
 from .utils import make_folder, make_folder_unique
-from .data_parser import get_2d_coords, get_clean_df
+from .data_parser import get_2d_coords, get_clean_df, get_angles
 import matplotlib.gridspec as gridspec
 import argparse
 from matplotlib.animation import FuncAnimation
+from matplotlib.colors import Normalize
 
 # defining functions
 def use_latex():
@@ -393,9 +394,168 @@ def plot_vs_heatmap(vs_df, folder_path=None, cmap=plt.cm.viridis):
     
     terminate_plt(folder_path, "plot_vs_heatmap")
 
+# plot polar histogram of angular differences
+def plot_polar_hist_angle_diff(df_stim, df_out, timesteps, folder_path=None, batch_size=256, cmap=plt.cm.viridis):
+    use_latex()
+    
+    # Compute angles and their differences
+    angle_stim = get_angles(df_stim, batch_size).reshape(-1, batch_size)
+    angle_out = get_angles(df_out, batch_size).reshape(-1, batch_size)
+    angle_diff = (angle_stim - angle_out)
+    
+    # Select specific timesteps and compute histograms
+    selected_diffs = angle_diff[timesteps]
+    hists = [np.histogram(diff, bins=36, range=(0, 2*np.pi))[0] for diff in selected_diffs]
+    
+    # Create figure and polar subplots
+    fig = plt.figure(figsize=(6 * len(timesteps), 5))
+    axs = [fig.add_subplot(1, len(timesteps), i+1, projection='polar') for i in range(len(timesteps))]
+
+    # Plot each polar histogram with its own vmax
+    for ax, hist, t in zip(axs, hists, timesteps):
+        theta = np.linspace(0, 2 * np.pi, 36, endpoint=False)
+        vmax = hist.max()
+        colors = cmap(hist / vmax if vmax > 0 else 0)
+        
+        ax.bar(theta, hist, width=2 * np.pi / 36, color=colors, edgecolor='black')
+        ax.set_ylim(0, vmax)
+        ax.set_title(f"Timestep {t}, Angle stim - out")
+        ax.set_theta_zero_location("N")
+        ax.set_theta_direction(-1)
+
+        # Add colorbar specific to each axis
+        sm = plt.cm.ScalarMappable(cmap=cmap, norm=Normalize(0, vmax))
+        sm.set_array([])
+        fig.colorbar(sm, ax=ax, orientation='vertical', shrink=0.8, label='Vector Count')
+
+    if folder_path:
+        terminate_plt(folder_path, "polar_hist_angle_diff_independent")
+    else:
+        plt.show()
+
+# cosine similarity plot in degrees
+def plot_cosine_similarity(df_stim, df_out, folder_path=None, batch_size=256, cmap=plt.cm.viridis):
+    use_latex()
+    stim_array = df_stim.to_numpy().reshape(-1, batch_size, 2)
+    out_array = df_out.to_numpy().reshape(-1, batch_size, 2)
+    u = stim_array / np.linalg.norm(stim_array, axis=2, keepdims=True)
+    v = out_array / np.linalg.norm(out_array, axis=2, keepdims=True)
+    cos_sim = np.sum(u * v, axis=2)
+    mean_cos = np.mean(cos_sim, axis=1)
+    std_cos = np.std(cos_sim, axis=1)
+
+    plt.figure(figsize=(8, 5))
+    plt.plot(mean_cos, color=cmap(0.7), label="Mean Cosine Similarity")
+    plt.fill_between(np.arange(len(mean_cos)), mean_cos - std_cos, mean_cos + std_cos, color=cmap(0.4), alpha=0.3, label="\u00b11 Standard Deviation")
+    plt.xlabel("Timestep")
+    plt.ylabel("Cosine Similarity")
+    plt.ylim(-1, 1)
+    plt.title("Cosine Similarity Between Stimulus and Output Vectors")
+    plt.legend()
+    if folder_path:
+        terminate_plt(folder_path, "cosine_similarity_")
+    else:
+        plt.show()
+
+# plotting the absolute angular error
+def plot_angular_error(df_stim, df_out, batch_size=256, folder_path=None, cmap=plt.cm.viridis):
+    use_latex()
+    stim_array = df_stim.to_numpy().reshape(-1, batch_size, 2)
+    out_array = df_out.to_numpy().reshape(-1, batch_size, 2)
+    angle_stim = np.arctan2(stim_array[:,:,1], stim_array[:,:,0])
+    angle_out = np.arctan2(out_array[:,:,1], out_array[:,:,0])
+    angle_diff = np.abs((angle_stim - angle_out + np.pi) % (2*np.pi) - np.pi)
+    angle_diff_deg = np.degrees(angle_diff)
+    mean_diff = np.mean(angle_diff_deg, axis=1)
+    std_diff = np.std(angle_diff_deg, axis=1)
+
+    plt.figure(figsize=(8, 5))
+    plt.plot(mean_diff, color=cmap(0.7), label='Mean Angular Difference')
+    plt.fill_between(np.arange(len(mean_diff)), mean_diff - std_diff, mean_diff + std_diff, color=cmap(0.4), alpha=0.3, label='\u00b11 Standard Deviation')
+    plt.xlabel("Timestep")
+    plt.ylabel("Angular Difference (degrees)")
+    plt.title("Absolute Mean Angular Difference Over Time")
+    plt.ylim(0, 180)
+    plt.grid(True)
+    plt.legend()
+    if folder_path:
+        terminate_plt(folder_path, "angular_error_")
+    else:
+        plt.show()
+
+# vector field plot bt stimulus and output
+def plot_vector_field(df_stim, df_out, timesteps=[0, 900], stride=10, batch_size=256, folder_path=None):
+    use_latex()
+    stim_array = df_stim.to_numpy().reshape(-1, batch_size, 2)
+    out_array = df_out.to_numpy().reshape(-1, batch_size, 2)
+    n_vectors = batch_size // stride
+    x = np.zeros(n_vectors)
+    y = np.zeros(n_vectors)
+    n_plots = len(timesteps)
+    n_cols = min(4, n_plots)
+    n_rows = (n_plots + n_cols - 1) // n_cols
+    fig, axes = plt.subplots(n_rows, n_cols, figsize=(8*n_cols, 8*n_rows))
+    axes = np.array(axes).flatten()
+    colors = plt.cm.viridis(np.linspace(0.3, 0.8, 2))
+
+    for i, timestep in enumerate(timesteps):
+        u1 = stim_array[timestep, :n_vectors*stride:stride, 0]
+        v1 = stim_array[timestep, :n_vectors*stride:stride, 1]
+        u2 = out_array[timestep, :n_vectors*stride:stride, 0]
+        v2 = out_array[timestep, :n_vectors*stride:stride, 1]
+        axes[i].quiver(x, y, u1, v1, color=colors[0], scale=1, scale_units='xy', angles='xy', label="Stimulus")
+        axes[i].quiver(x, y, u2, v2, color=colors[1], scale=1, scale_units='xy', angles='xy', label="Output")
+        axes[i].axis("equal")
+        axes[i].set_title(f"Vector Field at Timestep {timestep}")
+        axes[i].legend()
+        axes[i].grid(True)
+
+    for j in range(i+1, len(axes)):
+        axes[j].set_visible(False)
+
+    plt.tight_layout()
+    if folder_path:
+        terminate_plt(folder_path, "vector_field_")
+    else:
+        plt.show()
+
+# histogram of angular differences
+def plot_angle_diff_histogram(df_stim, df_out, timesteps, batch_size=256, folder_path=None, cmap=plt.cm.viridis):
+    use_latex()
+    angle_stim = get_angles(df_stim, batch_size)
+    angle_out = get_angles(df_out, batch_size)
+    angle_diff = angle_stim - angle_out
+    angle_diff_deg = np.degrees(angle_diff)
+    n_plots = len(timesteps)
+    n_cols = min(4, n_plots)
+    n_rows = (n_plots + n_cols - 1) // n_cols
+    fig, axes = plt.subplots(n_rows, n_cols, figsize=(5*n_cols, 4*n_rows))
+    axes = np.array(axes).flatten()
+
+    for i, t in enumerate(timesteps):
+        counts, bins = np.histogram(angle_diff_deg[t], bins=36, range=(-180, 180))
+        norm = Normalize(vmin=counts.min(), vmax=counts.max())
+        colors = cmap(norm(counts))
+        axes[i].bar(bins[:-1], counts, width=10, color=colors, align='edge')
+        axes[i].set_xlabel('Angular Difference (degrees)')
+        axes[i].set_ylabel('Count')
+        axes[i].set_title(f'Timestep {t}')
+        axes[i].grid(True)
+        sm = plt.cm.ScalarMappable(cmap=cmap, norm=norm)
+        plt.colorbar(sm, ax=axes[i], label='Count')
+
+    for j in range(i+1, len(axes)):
+        axes[j].set_visible(False)
+
+    plt.tight_layout()
+    if folder_path:
+        terminate_plt(folder_path, "angle_diff_histogram_")
+    else:
+        plt.show()
+
 # get timesteps
 def get_default_timesteps(args):
-    default_timesteps = [300, 700, 1100]
+    default_timesteps = [0, 300, 700, 1100]
     if args.timesteps is None:
         timesteps = default_timesteps
     else:
@@ -419,10 +579,12 @@ def generate_plots():
     args = parse_data_args()
     # default args
     folder_path = make_folder_unique(args.results_folder + "/" + args.plots_folder)
+    timesteps = get_default_timesteps(args)
 
     try:
         # TODO: Make it more modular
         # choose plot type
+
         if 'ctxs_acc' in args.type_plot or 'all' in args.type_plot:
             df_accs = get_clean_df(args.results_folder+"/acc", sep=args.sep)
             df_ctxs = get_clean_df(args.results_folder+"/ctxs", sep=args.sep)
@@ -432,6 +594,15 @@ def generate_plots():
             df_vs = get_clean_df(args.results_folder+"/vs", sep=args.sep)
             plot_vs(df_vs, folder_path)
             plot_vs_heatmap(df_vs, folder_path)
+        if 'stim_out' in args.type_plot or 'all' in args.type_plot:
+            df_stim = get_clean_df(args.results_folder+"/stimuli", sep=args.sep)
+            df_out = get_clean_df(args.results_folder+"/outputs", sep=args.sep)
+            plot_angle_diff_histogram(df_stim, df_out, folder_path=folder_path, timesteps=timesteps)
+            plot_polar_hist_angle_diff(df_stim, df_out, timesteps, folder_path=folder_path)
+            plot_cosine_similarity(df_stim, df_out, folder_path=folder_path)
+            plot_angular_error(df_stim, df_out, folder_path=folder_path)
+            plot_vector_field(df_stim, df_out, folder_path=folder_path)
+            plot_angle_diff_histogram(df_stim, df_out, timesteps, folder_path=folder_path)
 
         for name in args.filenames:
             df = get_clean_df(args.results_folder+"/"+name, sep=args.sep)

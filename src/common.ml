@@ -58,11 +58,21 @@ let transition : C.BoilingFrog.transition =
          "Unknown -transition_flag “%s”. Must be one of: gradual, direct"
          other)
 
+let rotation : C.BoilingFrog.rotation =
+  match rotation_flag with
+  | "same" -> Same
+  | "opposite" -> Opposite
+  | other ->
+    failwith
+      (Printf.sprintf
+         "Unknown -transition_flag “%s”. Must be one of: gradual, direct"
+         other)
+
 let task : task =
   match task_flag with
   | "unstructured" -> Unstructured { n_ctxs; stickiness; stay_at_least }
   | "savings" -> Savings { n_cycles }
-  | "boilingfrog" -> BoilingFrog { angle_step; steps_max; transition }
+  | "boilingfrog" -> BoilingFrog { angle_step; steps_max; transition; rotation }
   | "recovery" -> Recovery { tev; tneg }
   | other ->
     failwith

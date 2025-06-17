@@ -156,10 +156,15 @@ module Context_transitions = struct
       | Gradual
       | Direct
 
+    type rotation =
+      | Same
+      | Opposite
+
     type params =
       { angle_step : float (* defines by how much it increases *)
       ; steps_max : int (* defines length of the gradual transition *)
       ; transition : transition
+      ; rotation : rotation
       }
 
     (* Generate a random float in 0 to 360 *)
@@ -176,39 +181,52 @@ module Context_transitions = struct
     (*all inputs are required too*)
     let sample ~params ~coherence ~boundary_sampling ~t_max ~batch_size =
       (* change this accordingly *)
-      let init_vector = random_on_circle [ batch_size ] in
-      let x = Arr.get_slice [ []; [ 0 ] ] init_vector in
-      let y = Arr.get_slice [ []; [ 1 ] ] init_vector in
-      let init_angle = Arr.(map2 Owl_maths.atan2 y x |> to_array) in
-      (*let init_angle = Array.init batch_size ~f:(fun _ -> random_angle ()) in*)
       (* increase one degree at a time *)
       let ctx_length = (t_max - params.steps_max) / 2 in
       let n_ctxs = params.steps_max + 1 in
-      let starts = Array.init batch_size ~f:(fun _ -> 0) in
-      let ctxs = Owl.Dense.Matrix.Generic.create Bigarray.int t_max batch_size 0 in
-      let out_boundaries = Arr.zeros [| batch_size; n_ctxs; 2 |] in
-      for t = 0 to t_max - 1 do
-        for i = 0 to batch_size - 1 do
-          (* get remainder of start + phase *)
-          let c =
-            if t < ctx_length || t > ctx_length + params.steps_max
-            then 0
-            else (
-              match params.transition with
-              | Direct -> starts.(i) + params.steps_max (* last context *)
-              | Gradual -> starts.(i) + t - ctx_length)
-          in
-          let angle_deg =
-            Float.((of_int c * params.angle_step) + convert_rad_to_deg init_angle.(i))
-          in
-          (*Convenience.print [%message (angle_deg : float)];*)
-          let x, y = coords_of_angle (convert_deg_to_rad angle_deg) in
-          Owl.Dense.Matrix.Generic.set ctxs t i c;
-          Arr.set out_boundaries [| i; c; 0 |] x;
-          Arr.set out_boundaries [| i; c; 1 |] y
-        done
-      done;
-      let ref_boundaries = Arr.copy out_boundaries in
+      let create_boundaries (multiplier : int) =
+        let init_vector = random_on_circle [ batch_size ] in
+        let x = Arr.get_slice [ []; [ 0 ] ] init_vector in
+        let y = Arr.get_slice [ []; [ 1 ] ] init_vector in
+        let init_angle = Arr.(map2 Owl_maths.atan2 y x |> to_array) in
+        let starts = Array.init batch_size ~f:(fun _ -> 0) in
+        let ctxs = Owl.Dense.Matrix.Generic.create Bigarray.int t_max batch_size 0 in
+        (*let init_angle = Array.init batch_size ~f:(fun _ -> random_angle ()) in*)
+        let boundaries = Arr.zeros [| batch_size; n_ctxs; 2 |] in
+        for t = 0 to t_max - 1 do
+          for i = 0 to batch_size - 1 do
+            (* get remainder of start + phase *)
+            let c =
+              if t < ctx_length || t > ctx_length + params.steps_max
+              then 0
+              else (
+                match params.transition with
+                | Direct -> starts.(i) + params.steps_max (* last context *)
+                | Gradual -> starts.(i) + t - ctx_length)
+            in
+            let angle_deg =
+              Float.(
+                (of_int c * of_int multiplier * params.angle_step)
+                + convert_rad_to_deg init_angle.(i))
+            in
+            (*Convenience.print [%message (angle_deg : float)];*)
+            let x, y = coords_of_angle (convert_deg_to_rad angle_deg) in
+            Owl.Dense.Matrix.Generic.set ctxs t i c;
+            Arr.set boundaries [| i; c; 0 |] x;
+            Arr.set boundaries [| i; c; 1 |] y
+          done
+        done;
+        boundaries, ctxs
+      in
+      (* contexts are generated equivalently *)
+      let out_boundaries, ctxs = create_boundaries 1 in
+      (* positive boundary rotation *)
+      let ref_boundaries, _ =
+        match params.rotation with
+        | Same -> create_boundaries 1
+        | Opposite -> create_boundaries (-1)
+        (* rotate opposite to output boundaries *)
+      in
       let in_boundaries = get_boundaries ~boundary_sampling ~ref_boundaries n_ctxs in
       let device = base.device in
       { coherence

@@ -13,6 +13,13 @@ def get_clean_df(input_file, sep):
         df = df.iloc[:, :-1]
     return df
 
+# get angles between two coordinates in a dataframe with x, y
+def get_angles(df, batch_size=256):
+    x, y = get_2d_coords(df, batch_size)
+    angles = np.arctan2(y, x)
+    angles = angles.reshape(-1, batch_size)
+    return angles
+
 # function that gets x y coordinates of movement dataframe
 def get_2d_coords(movement_df, batch_size=256, batch_idx=None):
     data = movement_df.to_numpy()

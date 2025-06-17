@@ -31,3 +31,4 @@ val n_cycles : int
 val add_channel : bool
 val plastic : bool
 val reinit_weights : bool
+val rotation_flag : string

@@ -304,7 +304,11 @@ module M = struct
       then None
       else (
         let r = Option.value_exn return.reward in
-        let er = Option.value_exn return.exp_reward in
+        let er =
+          match dr_type with
+          | `expected -> Option.value_exn return.exp_reward
+          | `baseline -> return.baseline
+        in
         let o = return.output in
         let value =
           match feedback_type with

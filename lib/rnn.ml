@@ -66,7 +66,6 @@ module Vanilla = struct
       val in_dim : int
       val out_dim : int
       val fb_dim : int
-      val seed : int
     end) :
     T
     with type 'a state = 'a state
@@ -88,10 +87,6 @@ module Vanilla = struct
     type nonrec non_linearity_fn = non_linearity_fn
     type nonrec plastic = bool
     type nonrec stimulus = stimulus
-
-    let () =
-      Random.init seed;
-      Torch_core.Wrapper.manual_seed seed
 
     (* create hash table of initial hash size of 2 where keys are int values *)
     let ones_bs = Hashtbl.create ~size:2 (module Int)
@@ -236,7 +231,8 @@ module Vanilla = struct
       let bias =
         match (non_linearity_fn : non_linearity_fn) with
         | `relu -> Prms.free (uniform ~a:0. ~b:2. [ dim ])
-        | `tanh -> Prms.free (constant 0. [ dim ])
+        | `tanh -> Prms.free (uniform ~a:(-0.1) ~b:0.1 [ dim ])
+        (* to break symmetry *)
       in
       { bias
       ; recurrent_weights = Prms.free (gaussian ~sigma:Float.(0.4 * z) [ dim; dim ])

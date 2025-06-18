@@ -30,7 +30,8 @@ let run_simulation () =
       , channels
       , outputs
       , exp_rewards
-      , rewards )
+      , rewards
+      , output_weights )
     =
     M.simulate ~prms data
   in
@@ -44,4 +45,5 @@ let run_simulation () =
   Mat.(save_txt ~out:(out_dir "channels") channels);
   Mat.(save_txt ~out:(out_dir "outputs") outputs);
   Mat.(save_txt ~out:(out_dir "exp_rewards") exp_rewards);
-  Mat.(save_txt ~out:(out_dir "rewards") rewards)
+  Mat.(save_txt ~out:(out_dir "rewards") rewards);
+  Mat.(save_txt ~out:(out_dir "output_weights") output_weights)

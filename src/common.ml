@@ -141,7 +141,6 @@ module R = Rnn.Vanilla.Make (struct
     let in_dim = in_dim
     let out_dim = out_dim
     let fb_dim = fb_dim
-    let seed = seed
   end)
 
 (* SOFO wrapper *)
@@ -422,13 +421,22 @@ module M = struct
     let open Maths in
     let batch_size = List.nth_exn (Tensor.shape data.stimuli) 1 in
     let state = R.init_state { batch_size } prms in
-    let _, _, accs, baselines, acts, movs, outputs, exp_rewards, rewards =
+    let _, _, accs, baselines, acts, movs, outputs, exp_rewards, rewards, output_weights =
       List.fold
         times
-        ~init:(state, None, [], [], [], [], [], [], [])
+        ~init:(state, None, [], [], [], [], [], [], [], [])
         ~f:
           (fun
-            (state, feedback, accs, baselines, acts, movs, outputs, exp_rewards, rewards)
+            ( state
+            , feedback
+            , accs
+            , baselines
+            , acts
+            , movs
+            , outputs
+            , exp_rewards
+            , rewards
+            , output_weights )
             t
           ->
           Stdlib.Gc.major ();
@@ -479,6 +487,17 @@ module M = struct
                  (slice return.state.h ~dim:0 ~step:1 ~start:(Some 0) ~end_:(Some 1))
                  ~shape:[ 1; -1 ])
           in
+          let output_w =
+            primal
+              (reshape
+                 (slice
+                    return.state.output_weights
+                    ~dim:0
+                    ~step:1
+                    ~start:(Some 0)
+                    ~end_:(Some 1))
+                 ~shape:[ 1; -1 ])
+          in
           ( return.state
           , feedback
           , acc :: accs
@@ -487,7 +506,8 @@ module M = struct
           , coord_movement :: movs
           , output :: outputs
           , exp_reward :: exp_rewards
-          , reward :: rewards ))
+          , reward :: rewards
+          , output_w :: output_weights ))
     in
     let out_boundaries =
       data.active_out_boundaries
@@ -536,6 +556,11 @@ module M = struct
       |> Tensor.concatenate ~dim:0
       |> Tensor.to_bigarray ~kind:base.ba_kind
     in
+    let output_weights =
+      List.rev output_weights
+      |> Tensor.concatenate ~dim:0
+      |> Tensor.to_bigarray ~kind:base.ba_kind
+    in
     ( accs
     , baselines
     , acts
@@ -546,5 +571,6 @@ module M = struct
     , channels
     , outputs
     , exp_rewards
-    , rewards )
+    , rewards
+    , output_weights )
 end

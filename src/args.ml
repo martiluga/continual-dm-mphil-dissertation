@@ -40,3 +40,5 @@ let reinit_weights = Cmdargs.(get_bool "-reinit_weights" |> default false)
 
 (* clockwise or counterclockwise rotation of angle*)
 let rotation_flag = Cmdargs.(get_string "-rotation_flag" |> default "same")
+let loss_flag = Cmdargs.(get_string "-loss_flag" |> default "logits_output")
+let add_a_offset = Cmdargs.(get_bool "-add_a_offset" |> default false)

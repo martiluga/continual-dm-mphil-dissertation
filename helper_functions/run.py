@@ -182,6 +182,8 @@ def parse_duneproj_args(remaining_argv):
     parser.add_argument("--no_plastic", dest="no_plastic", action="store_true")
     parser.add_argument("--reinit_weights", dest="reinit_weights", action="store_true", help="Reinitialize weights if this flag is set.")
     parser.add_argument("--rotation_flag", type=str, required=False, default=None, help="Whether rotation in boiling frog is opposite or equivalent to that of output boundaries..")
+    parser.add_argument("--loss_flag", type=str, required=False, default="logits_output", help="Type of loss to be computed: default will be logits_output.")
+    parser.add_argument("--add_a_offset", dest="add_a_offset", action="store_true", help="Add offset if this flag is set.")
     return parser.parse_args(remaining_argv)
 
 # parse arguments that we do not want to add to dune project run

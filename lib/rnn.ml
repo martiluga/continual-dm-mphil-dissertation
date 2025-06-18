@@ -22,6 +22,7 @@ module Vanilla = struct
       ; err_bias_post : 'a
       ; learning_rate : 'a
       ; weight_decay : 'a
+      ; bias_a : 'a (*; weights_a : 'a*)
       }
     [@@deriving prms]
   end
@@ -63,6 +64,7 @@ module Vanilla = struct
   module Make (X : sig
       val dim : int
       val non_linearity_fn : non_linearity_fn
+      val add_a_offset : bool
       val in_dim : int
       val out_dim : int
       val fb_dim : int
@@ -164,7 +166,9 @@ module Vanilla = struct
                 |> maybe_add (Some stimulus) prms.input_weights
                 |> maybe_add feedback prms.feedback_weights)))
       in
-      let a = nonlinearity ~non_linearity_fn h in
+      let a_wo_offset = nonlinearity ~non_linearity_fn h in
+      let a_offset = einsum [ ones_bs, "m"; prms.bias_a, "i" ] "mi" in
+      let a = if add_a_offset then a_wo_offset - a_offset else a_wo_offset in
       let output = einsum [ a, "mj"; state.output_weights, "mji" ] "mi" in
       (* apply learning rule to w_out *)
       let baseline =
@@ -249,6 +253,9 @@ module Vanilla = struct
       ; err_weights_post = Prms.const (gaussian ~sigma:0. [ dim; out_dim ])
       ; learning_rate = Prms.free (constant 0.001 [ 1 ])
       ; weight_decay = Prms.free (constant 3. [ 1 ])
+      ; bias_a =
+          Prms.free (constant 0. [ 1 ])
+          (*; weights_a = Prms.free (gaussian ~sigma:0. [ dim; 1 ])*)
       }
   end
 end

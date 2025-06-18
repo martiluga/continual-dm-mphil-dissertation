@@ -35,6 +35,11 @@ type feedback_type =
   | `udr
   ]
 
+type loss_type =
+  [ `logits_output (* this is the default version *)
+  | `logits_output_dr
+  ]
+
 let version : version =
   match version_flag with
   | "cued_change" -> `cued_change
@@ -130,6 +135,16 @@ let non_linearity_fn =
          "Unknown -non_linearity_flag “%s”. Must be one of: relu, tanh."
          other)
 
+let loss_type =
+  match loss_flag with
+  | "logits_output" -> `logits_output
+  | "logits_output_dr" -> `logits_output_dr
+  | other ->
+    failwith
+      (Printf.sprintf
+         "Unknown -loss_flag “%s”. Must be one of: logits_output, logits_output_dr."
+         other)
+
 (*returns the tensor value but without tracking the gradients*)
 let primal_detach (x, _) = Tensor.detach x
 let to_ba = Tensor.to_bigarray ~kind:base.ba_kind
@@ -138,6 +153,7 @@ let to_ba = Tensor.to_bigarray ~kind:base.ba_kind
 module R = Rnn.Vanilla.Make (struct
     let dim = dim
     let non_linearity_fn = non_linearity_fn
+    let add_a_offset = add_a_offset
     let in_dim = in_dim
     let out_dim = out_dim
     let fb_dim = fb_dim
@@ -340,7 +356,7 @@ module M = struct
     in
     return, label, feedback
 
-  let loss_and_ggn ~(prms : P.M.t) data =
+  let loss_and_ggn ~(prms : P.M.t) ~(loss_type : loss_type) data =
     let open Task in
     let open Maths in
     (*function that retrieves the element at index 1 of the shape list*)
@@ -359,13 +375,21 @@ module M = struct
           in
           (* collateral info contained movement and logits *)
           let _, logits, equivalence = return.collateral_info in
+          let use_dr =
+            match loss_type with
+            | `logits_output_dr -> true
+            | `logits_output -> false
+          in
+          let maybe flag term = if flag then term else f 0. in
+          let l2 x = f reg * sum_dim ~keepdim:true ~dim:(Some [ 1 ]) (sqr x) in
+          let dr = Option.value_exn return.reward - return.baseline in
           let loss =
             (* add the current cross-entropy loss to the loss accumulator *)
             loss
             + ((f 1. - const label) * logits)
             - log_sigmoid logits
-            (*L2 regularization term to penalize large outputs*)
-            + (f reg * sum_dim ~keepdim:true ~dim:(Some [ 1 ]) (sqr return.output))
+            + l2 return.output
+            + maybe use_dr (l2 dr)
           in
           (*computes mean value of reward and extracts single scalar float from tensor*)
           let acc = Tensor.mean (primal_detach equivalence) |> Tensor.to_float0_exn in
@@ -378,6 +402,7 @@ module M = struct
               (*tangent extracts the tangent of the value (derivative)*)
               let logits_t = tangent logits |> Option.value_exn |> const in
               let output_t = tangent return.output |> Option.value_exn |> const in
+              let dr_t = tangent dr |> Option.value_exn |> const in
               (* multiply  by the square root of the Hessian of the logp w.r.t. logits *)
               let logits_t_precond =
                 let sqrt_hessian =
@@ -392,6 +417,9 @@ module M = struct
               ggn
               + einsum [ logits_t_precond, "kij"; logits_t_precond, "lij" ] "kl"
               + (f Float.(2. * reg) * einsum [ output_t, "kij"; output_t, "lij" ] "kl")
+              + maybe
+                  use_dr
+                  (f Float.(2. * reg) * einsum [ dr_t, "kij"; dr_t, "lij" ] "kl")
             with
             | _ ->
               Stdio.print_endline "error in GGN!";
@@ -403,7 +431,7 @@ module M = struct
     loss, Tensor.(primal ggn / f Float.(of_int batch_size * of_int t_max))
 
   let f ~update ~data ~init ~args:() (prms : P.M.t) =
-    let loss, ggn = loss_and_ggn ~prms data in
+    let loss, ggn = loss_and_ggn ~prms ~loss_type data in
     (try
        (* save singular values of the GGN for helpful diagnoses *)
        let s = Linalg.svdvals (to_ba ggn) in

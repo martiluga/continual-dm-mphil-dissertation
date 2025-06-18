@@ -18,6 +18,8 @@ def build_dune_args_cmd(args: Union[Namespace, dict]):
     if not isinstance(args, dict):
         args = vars(args)
     for arg_name, arg_val in args.items():
+        if arg_name == "git_commit":
+            continue  # do not pass git commit to the executable
         if arg_val is None:
             continue
         if isinstance(arg_val, bool):
@@ -130,6 +132,17 @@ def wandb_log_summary_metrics(run, results_path: str, metrics_list = None):
         flatten(metrics_dict)
         run.summary.update(flat_metrics)
 
+# get version of git commit
+def get_git_commit_sha():
+    try:
+        return (
+            subprocess
+            .check_output(['git','rev-parse','HEAD'], cwd=get_parent_dir(), text=True)
+            .strip()
+        )
+    except subprocess.CalledProcessError:
+        return "unknown"
+
 # parse arguments
 def parse_duneproj_args(remaining_argv):
     parser = argparse.ArgumentParser(description="Parse command arguments")
@@ -210,6 +223,7 @@ if __name__ == "__main__":
     (script_args, remaining_argv) = parse_script_args()
     dune_args = parse_duneproj_args(remaining_argv)
     folder_path, dune_args = run_type(dune_args)
+    dune_args.git_commit = get_git_commit_sha()
     save_to_json(dune_args, folder_path)
 
     # log run into wandb

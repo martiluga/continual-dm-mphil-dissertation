@@ -364,12 +364,12 @@ def plot_vs(vs_df, folder_path=None, cmap=plt.cm.viridis):
     percentile_5 = np.percentile(vs, 5, axis=1)
     
     plt.figure(figsize=(12, 6))
-    plt.plot(timesteps, mean, color=cmap(0.1), label='Mean', linewidth=2)
+    plt.plot(timesteps, mean, color=cmap(0.7), label='Mean', linewidth=2)
     plt.fill_between(timesteps, mean - std, mean + std, 
-                   color=cmap(0.3), alpha=0.3, label='±1 Std')
+                   color=cmap(0.4), alpha=0.3, label='±1 Std')
     plt.ylim([0.3, 1])
-    plt.fill_between(timesteps, percentile_5, percentile_95,
-                   color=cmap(0.3), alpha=0.3, label='5-95th Percentile')
+    #plt.fill_between(timesteps, percentile_5, percentile_95,
+                   #color=cmap(0.2), alpha=0.3, label='5-95th Percentile')
     
     plt.xlabel('Timestep (t)')
     plt.ylabel('Baseline Reward Value')

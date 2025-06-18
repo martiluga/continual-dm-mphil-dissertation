@@ -402,9 +402,8 @@ def plot_polar_hist_angle_diff(df_stim, df_out, timesteps, folder_path=None, bat
     angle_stim = get_angles(df_stim, batch_size).reshape(-1, batch_size)
     angle_out = get_angles(df_out, batch_size).reshape(-1, batch_size)
     angle_diff = (angle_stim - angle_out)
-    
-    # Select specific timesteps and compute histograms
-    selected_diffs = angle_diff[timesteps]
+    angle_diff_wrapped = (angle_diff + 2 * np.pi) % (2 * np.pi)  # Shift to [0, 2π]
+    selected_diffs = angle_diff_wrapped[timesteps]
     hists = [np.histogram(diff, bins=36, range=(0, 2*np.pi))[0] for diff in selected_diffs]
     
     # Create figure and polar subplots
@@ -524,7 +523,7 @@ def plot_angle_diff_histogram(df_stim, df_out, timesteps, batch_size=256, folder
     use_latex()
     angle_stim = get_angles(df_stim, batch_size)
     angle_out = get_angles(df_out, batch_size)
-    angle_diff = angle_stim - angle_out
+    angle_diff = (angle_stim - angle_out + np.pi) % (2*np.pi) - np.pi
     angle_diff_deg = np.degrees(angle_diff)
     n_plots = len(timesteps)
     n_cols = min(4, n_plots)

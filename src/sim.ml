@@ -24,8 +24,8 @@ let run_simulation () =
       , vs
       , acts
       , movs
-      , active_in_boundaries
       , active_out_boundaries
+      , active_in_boundaries
       , stimuli
       , channels
       , outputs
@@ -39,8 +39,8 @@ let run_simulation () =
   Mat.(save_txt ~out:(out_dir "acts") acts);
   Mat.(save_txt ~out:(out_dir "vs") vs);
   Mat.(save_txt ~out:(out_dir "movs") movs);
-  Mat.(save_txt ~out:(out_dir "active_in_boundaries") active_in_boundaries);
   Mat.(save_txt ~out:(out_dir "active_out_boundaries") active_out_boundaries);
+  Mat.(save_txt ~out:(out_dir "active_in_boundaries") active_in_boundaries);
   Mat.(save_txt ~out:(out_dir "stimuli") stimuli);
   Mat.(save_txt ~out:(out_dir "channels") channels);
   Mat.(save_txt ~out:(out_dir "outputs") outputs);

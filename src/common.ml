@@ -449,10 +449,23 @@ module M = struct
     let open Maths in
     let batch_size = List.nth_exn (Tensor.shape data.stimuli) 1 in
     let state = R.init_state { batch_size } prms in
-    let _, _, accs, baselines, acts, movs, outputs, exp_rewards, rewards, output_weights =
+    let ( _
+        , _
+        , accs
+        , baselines
+        , acts
+        , movs
+        , outputs
+        , exp_rewards
+        , rewards
+        , output_weights
+        , a_ts
+        , pre_learning_rates
+        , post_learning_rates )
+      =
       List.fold
         times
-        ~init:(state, None, [], [], [], [], [], [], [], [])
+        ~init:(state, None, [], [], [], [], [], [], [], [], [], [], [])
         ~f:
           (fun
             ( state
@@ -464,7 +477,10 @@ module M = struct
             , outputs
             , exp_rewards
             , rewards
-            , output_weights )
+            , output_weights
+            , a_ts
+            , pre_learning_rates
+            , post_learning_rates )
             t
           ->
           Stdlib.Gc.major ();
@@ -526,6 +542,34 @@ module M = struct
                     ~end_:(Some 1))
                  ~shape:[ 1; -1 ])
           in
+          let a_t =
+            primal
+              (reshape
+                 (slice return.a_t ~dim:0 ~step:1 ~start:(Some 0) ~end_:(Some 1))
+                 ~shape:[ 1; -1 ])
+          in
+          let pre_learning_rate =
+            primal
+              (reshape
+                 (slice
+                    return.pre_learning_rates
+                    ~dim:0
+                    ~step:1
+                    ~start:(Some 0)
+                    ~end_:(Some 1))
+                 ~shape:[ 1; -1 ])
+          in
+          let post_learning_rate =
+            primal
+              (reshape
+                 (slice
+                    return.post_learning_rates
+                    ~dim:0
+                    ~step:1
+                    ~start:(Some 0)
+                    ~end_:(Some 1))
+                 ~shape:[ 1; -1 ])
+          in
           ( return.state
           , feedback
           , acc :: accs
@@ -535,7 +579,10 @@ module M = struct
           , output :: outputs
           , exp_reward :: exp_rewards
           , reward :: rewards
-          , output_w :: output_weights ))
+          , output_w :: output_weights
+          , a_t :: a_ts
+          , pre_learning_rate :: pre_learning_rates
+          , post_learning_rate :: post_learning_rates ))
     in
     let out_boundaries =
       data.active_out_boundaries
@@ -589,6 +636,19 @@ module M = struct
       |> Tensor.concatenate ~dim:0
       |> Tensor.to_bigarray ~kind:base.ba_kind
     in
+    let a_ts =
+      List.rev a_ts |> Tensor.concatenate ~dim:0 |> Tensor.to_bigarray ~kind:base.ba_kind
+    in
+    let pre_learning_rates =
+      List.rev pre_learning_rates
+      |> Tensor.concatenate ~dim:0
+      |> Tensor.to_bigarray ~kind:base.ba_kind
+    in
+    let post_learning_rates =
+      List.rev post_learning_rates
+      |> Tensor.concatenate ~dim:0
+      |> Tensor.to_bigarray ~kind:base.ba_kind
+    in
     ( accs
     , baselines
     , acts
@@ -600,5 +660,8 @@ module M = struct
     , outputs
     , exp_rewards
     , rewards
-    , output_weights )
+    , output_weights
+    , a_ts
+    , pre_learning_rates
+    , post_learning_rates )
 end

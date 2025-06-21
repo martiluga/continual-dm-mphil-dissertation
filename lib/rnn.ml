@@ -44,6 +44,9 @@ module Vanilla = struct
     ; exp_reward : 'a option
     ; baseline : 'a
     ; collateral_info : 'a * 'a * 'a
+    ; a_t : 'a
+    ; pre_learning_rates : 'a
+    ; post_learning_rates : 'a
     }
 
   type feedback = Maths.t option
@@ -226,6 +229,9 @@ module Vanilla = struct
       ; exp_reward
       ; baseline
       ; collateral_info
+      ; a_t = a
+      ; pre_learning_rates
+      ; post_learning_rates
       }
 
     (* some sensible initialisation of the parameters *)

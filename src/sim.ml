@@ -31,7 +31,10 @@ let run_simulation () =
       , outputs
       , exp_rewards
       , rewards
-      , output_weights )
+      , output_weights
+      , a_ts
+      , pre_learning_rates
+      , post_learning_rates )
     =
     M.simulate ~prms data
   in
@@ -46,4 +49,7 @@ let run_simulation () =
   Mat.(save_txt ~out:(out_dir "outputs") outputs);
   Mat.(save_txt ~out:(out_dir "exp_rewards") exp_rewards);
   Mat.(save_txt ~out:(out_dir "rewards") rewards);
-  Mat.(save_txt ~out:(out_dir "output_weights") output_weights)
+  Mat.(save_txt ~out:(out_dir "output_weights") output_weights);
+  Mat.(save_txt ~out:(out_dir "a_ts") a_ts);
+  Mat.(save_txt ~out:(out_dir "pre_learning_rates") pre_learning_rates);
+  Mat.(save_txt ~out:(out_dir "post_learning_rates") post_learning_rates)

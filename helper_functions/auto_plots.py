@@ -228,7 +228,7 @@ def plot_polar_2d_boundaries(movement_df, stimuli_df, in_boundaries_df, out_boun
         in_pos = in_dot >= 0
         ax0 = fig.add_subplot(gs[0, i], projection='polar')
         ax0.fill_between(theta, 0, 1, where=in_pos, color='lightyellow', alpha=0.5)
-        ax0.fill_between(theta, 0, 1, where=~in_pos, color='lightblue', alpha=0.5)
+        ax0.fill_between(theta, 0, 1, where=~in_pos, color='plum', alpha=0.5)
         ax0.set_title(f"Input Region\nT={t}", va='bottom')
         ax0.set_yticklabels([])
         ax0.set_ylim(0, 1.2)
@@ -244,7 +244,7 @@ def plot_polar_2d_boundaries(movement_df, stimuli_df, in_boundaries_df, out_boun
             stim_centers,
             stim_counts,
             width=2*np.pi/36,
-            color=[('lightyellow' if r else 'lightblue') for r in stim_region],
+            color=[('lightyellow' if r else 'plum') for r in stim_region],
             edgecolor='black'
         )
         ax1.set_title("Stimulus Histogram")
@@ -258,7 +258,7 @@ def plot_polar_2d_boundaries(movement_df, stimuli_df, in_boundaries_df, out_boun
         out_pos = out_dot >= 0
         ax2 = fig.add_subplot(gs[2, i], projection='polar')
         ax2.fill_between(theta, 0, 1, where=out_pos, color='lightyellow', alpha=0.5)
-        ax2.fill_between(theta, 0, 1, where=~out_pos, color='lightblue', alpha=0.5)
+        ax2.fill_between(theta, 0, 1, where=~out_pos, color='plum', alpha=0.5)
         ax2.set_title("Output Region")
         ax2.set_yticklabels([])
         ax2.set_ylim(0, 1.2)
@@ -274,7 +274,7 @@ def plot_polar_2d_boundaries(movement_df, stimuli_df, in_boundaries_df, out_boun
             mov_centers,
             mov_counts,
             width=2*np.pi/36,
-            color=[('lightyellow' if r else 'lightblue') for r in mov_region],
+            color=[('lightyellow' if r else 'plum') for r in mov_region],
             edgecolor='black'
         )
         ax3.set_title("Movement Histogram")
@@ -315,12 +315,12 @@ def plot_polar_2d_boundaries_vother(movement_df, stimuli_df, in_boundaries_df, o
                          color='lightyellow', alpha=0.3)
         ax0.fill_between(theta, 0, 1,
                          where=(in_bx*np.cos(theta)+in_by*np.sin(theta))<0,
-                         color='lightblue', alpha=0.3)
+                         color='plum', alpha=0.3)
         # histogram bars
         ax0.bar(stim_centers,
                 stim_counts,
                 width=2*np.pi/36,
-                color=[ 'lightyellow' if r else 'lightblue' for r in stim_region ],
+                color=[ 'lightyellow' if r else 'plum' for r in stim_region ],
                 edgecolor='black')
         ax0.set_title(f"Stimulus on Input Region\nT={t}", va='bottom')
         ax0.set_yticklabels([]); ax0.set_ylim(0, max(stim_counts)*1.1)
@@ -339,12 +339,12 @@ def plot_polar_2d_boundaries_vother(movement_df, stimuli_df, in_boundaries_df, o
                          color='lightyellow', alpha=0.3)
         ax1.fill_between(theta, 0, 1,
                          where=(out_bx*np.cos(theta)+out_by*np.sin(theta))<0,
-                         color='lightblue', alpha=0.3)
+                         color='plum', alpha=0.3)
         # histogram bars
         ax1.bar(mov_centers,
                 mov_counts,
                 width=2*np.pi/36,
-                color=[ 'lightyellow' if r else 'lightblue' for r in mov_region ],
+                color=[ 'lightyellow' if r else 'plum' for r in mov_region ],
                 edgecolor='black')
         ax1.set_title("Movements on Output Region")
         ax1.set_yticklabels([]); ax1.set_ylim(0, max(mov_counts)*1.1)
@@ -376,8 +376,11 @@ def plot_vs(vs_df, folder_path=None, cmap=plt.cm.viridis):
     plt.title('Value Statistics Over Time')
     plt.legend()
     plt.grid(True, alpha=0.3)
-    
-    terminate_plt(folder_path, "plot_vs_stats")
+
+    if folder_path:
+        terminate_plt(folder_path, "plot_vs_stats")
+    else:
+        plt.show()
 
 # plot value distribution heatmap
 def plot_vs_heatmap(vs_df, folder_path=None, cmap=plt.cm.viridis):
@@ -392,7 +395,10 @@ def plot_vs_heatmap(vs_df, folder_path=None, cmap=plt.cm.viridis):
     plt.ylabel('Batch Index') 
     plt.title('Value Distribution Across Time')
     
-    terminate_plt(folder_path, "plot_vs_heatmap")
+    if folder_path:
+        terminate_plt(folder_path, "plot_vs_heatmap")
+    else:
+        plt.show()
 
 # plot polar histogram of angular differences
 def plot_polar_hist_angle_diff(df_stim, df_out, timesteps, folder_path=None, batch_size=256, cmap=plt.cm.viridis):
@@ -439,7 +445,7 @@ def plot_cosine_similarity(df_stim, df_out, folder_path=None, batch_size=256, cm
     out_array = df_out.to_numpy().reshape(-1, batch_size, 2)
     u = stim_array / np.linalg.norm(stim_array, axis=2, keepdims=True)
     v = out_array / np.linalg.norm(out_array, axis=2, keepdims=True)
-    cos_sim = np.sum(u * v, axis=2)
+    cos_sim = np.abs(np.sum(u * v, axis=2))
     mean_cos = np.mean(cos_sim, axis=1)
     std_cos = np.std(cos_sim, axis=1)
 

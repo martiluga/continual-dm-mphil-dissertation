@@ -24,6 +24,7 @@ module type T = sig
          (Maths.t -> Maths.t option * Maths.t option * (Maths.t * Maths.t * Maths.t))
     -> dr_type:dr_type
     -> plastic:bool
+    -> add_noise:bool
     -> Maths.t state
     -> Maths.t return
 

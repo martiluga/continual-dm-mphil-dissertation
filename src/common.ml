@@ -6,6 +6,7 @@ open Typ
 open Args
 module A = Owl.Dense.Matrix.Generic
 module Sys = Stdlib.Sys
+open Sofo
 
 type version =
   [ `cued_change
@@ -320,8 +321,10 @@ module M = struct
         ~reward_fun
         ~dr_type
         ~plastic
+        ~add_noise
         state
     in
+    Convenience.print [%message (add_noise : bool)];
     let feedback =
       (* extract the single scalar in ctx_now: *)
       let ctx = Owl.Dense.Matrix.Generic.get data.ctxs.ids t 0 in
@@ -461,11 +464,13 @@ module M = struct
         , output_weights
         , a_ts
         , pre_learning_rates
-        , post_learning_rates )
+        , post_learning_rates
+        , gammas
+        , lrs )
       =
       List.fold
         times
-        ~init:(state, None, [], [], [], [], [], [], [], [], [], [], [])
+        ~init:(state, None, [], [], [], [], [], [], [], [], [], [], [], [], [])
         ~f:
           (fun
             ( state
@@ -480,7 +485,9 @@ module M = struct
             , output_weights
             , a_ts
             , pre_learning_rates
-            , post_learning_rates )
+            , post_learning_rates
+            , gammas
+            , lrs )
             t
           ->
           Stdlib.Gc.major ();
@@ -570,6 +577,8 @@ module M = struct
                     ~end_:(Some 1))
                  ~shape:[ 1; -1 ])
           in
+          let gamma = primal return.gamma in
+          let lr = primal return.lr in
           ( return.state
           , feedback
           , acc :: accs
@@ -582,7 +591,9 @@ module M = struct
           , output_w :: output_weights
           , a_t :: a_ts
           , pre_learning_rate :: pre_learning_rates
-          , post_learning_rate :: post_learning_rates ))
+          , post_learning_rate :: post_learning_rates
+          , gamma :: gammas
+          , lr :: lrs ))
     in
     let out_boundaries =
       data.active_out_boundaries
@@ -649,6 +660,14 @@ module M = struct
       |> Tensor.concatenate ~dim:0
       |> Tensor.to_bigarray ~kind:base.ba_kind
     in
+    let gammas =
+      List.rev gammas
+      |> Tensor.concatenate ~dim:0
+      |> Tensor.to_bigarray ~kind:base.ba_kind
+    in
+    let lrs =
+      List.rev lrs |> Tensor.concatenate ~dim:0 |> Tensor.to_bigarray ~kind:base.ba_kind
+    in
     ( accs
     , baselines
     , acts
@@ -663,5 +682,7 @@ module M = struct
     , output_weights
     , a_ts
     , pre_learning_rates
-    , post_learning_rates )
+    , post_learning_rates
+    , gammas
+    , lrs )
 end

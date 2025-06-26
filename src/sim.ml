@@ -34,7 +34,9 @@ let run_simulation () =
       , output_weights
       , a_ts
       , pre_learning_rates
-      , post_learning_rates )
+      , post_learning_rates
+      , gammas
+      , lrs )
     =
     M.simulate ~prms data
   in

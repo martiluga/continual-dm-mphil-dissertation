@@ -47,6 +47,8 @@ module Vanilla = struct
     ; a_t : 'a
     ; pre_learning_rates : 'a
     ; post_learning_rates : 'a
+    ; gamma : 'a
+    ; lr : 'a
     }
 
   type feedback = Maths.t option
@@ -148,6 +150,7 @@ module Vanilla = struct
           ~reward_fun
           ~(dr_type : dr_type)
           ~(plastic : bool)
+          ~(add_noise : bool)
           state
       =
       let open Maths in
@@ -171,7 +174,12 @@ module Vanilla = struct
       let a = nonlinearity ~non_linearity_fn h in
       (*let a_offset = einsum [ ones_bs, "m"; prms.bias_a, "i" ] "mi" in
       let a = if add_a_offset then a_wo_offset - a_offset else a_wo_offset in*)
-      let output = einsum [ a, "mj"; state.output_weights, "mji" ] "mi" in
+      let output_wo_noise = einsum [ a, "mj"; state.output_weights, "mji" ] "mi" in
+      let output =
+        if add_noise
+        then output_wo_noise + (gaussian ~sigma:1.0 [ batch_size; out_dim ] |> const)
+        else output_wo_noise
+      in
       (* apply learning rule to w_out *)
       let baseline =
         einsum [ ones_bs, "m"; prms.bias_baseline, "i" ] "mi"
@@ -204,10 +212,10 @@ module Vanilla = struct
         let b = einsum [ ones_bs, "m"; prms.err_bias_post, "i" ] "mi" in
         sigmoid (b + (a *@ prms.err_weights_post))
       in
+      let gamma = sigmoid prms.weight_decay in
       let output_weights =
         if plastic
-        then (
-          let gamma = sigmoid prms.weight_decay in
+        then
           einsum [ gamma, "a"; state.output_weights, "mkj" ] "mkj"
           + einsum
               [ dr, "mi" (* reward - baseline *)
@@ -217,9 +225,10 @@ module Vanilla = struct
               ; pre_learning_rates, "mk" (* pre-synaptic learning rates *)
               ; prms.learning_rate, "a" (* overall learning rate *)
               ]
-              "mkj")
+              "mkj"
         else state.output_weights
       in
+      let lr = prms.learning_rate in
       (*let output_weights =
       output_weights / sqrt (sum_dim ~dim:(Some [ 1 ]) ~keepdim:true (sqr output_weights))
       in*)
@@ -232,6 +241,8 @@ module Vanilla = struct
       ; a_t = a
       ; pre_learning_rates
       ; post_learning_rates
+      ; gamma
+      ; lr
       }
 
     (* some sensible initialisation of the parameters *)

@@ -6,7 +6,6 @@ open Typ
 open Args
 module A = Owl.Dense.Matrix.Generic
 module Sys = Stdlib.Sys
-open Sofo
 
 type version =
   [ `cued_change
@@ -324,7 +323,6 @@ module M = struct
         ~add_noise
         state
     in
-    Convenience.print [%message (add_noise : bool)];
     let feedback =
       (* extract the single scalar in ctx_now: *)
       let ctx = Owl.Dense.Matrix.Generic.get data.ctxs.ids t 0 in

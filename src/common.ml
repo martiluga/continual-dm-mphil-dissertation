@@ -6,7 +6,6 @@ open Typ
 open Args
 module A = Owl.Dense.Matrix.Generic
 module Sys = Stdlib.Sys
-open Sofo
 
 type version =
   [ `cued_change
@@ -151,7 +150,7 @@ let primal_detach (x, _) = Tensor.detach x
 let to_ba = Tensor.to_bigarray ~kind:base.ba_kind
 
 (* instantiate the RNN module *)
-module R = Rnn.Vanilla.Make (struct
+module R = Rnn.VanillaV2.Make (struct
     let dim = dim
     let non_linearity_fn = non_linearity_fn
     let add_a_offset = add_a_offset
@@ -219,7 +218,7 @@ module M = struct
     let open Task in
     let open Maths in
     (*extracts size of hidden state h*)
-    let batch_size = List.hd_exn (shape state.Rnn.Vanilla.h) in
+    let batch_size = List.hd_exn (shape state.Rnn.VanillaV2.h) in
     let stimulus = data.stimuli |> at_time t ~shape:[ batch_size; 2 ] in
     let channel = data.channels |> at_time t ~shape:[ batch_size; 2 ] in
     let in_boundary = data.active_in_boundaries |> at_time t ~shape:[ batch_size; 2 ] in

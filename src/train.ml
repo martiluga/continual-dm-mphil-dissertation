@@ -8,6 +8,9 @@ module A = Owl.Dense.Matrix.Generic
 module Sys = Stdlib.Sys
 open Common
 
+(* code to print everything in one line *)
+let one_line msg = Sexp.to_string msg |> Stdio.print_endline
+
 (* configuration of the SOFO optimizer *)
 let config =
   let eta0 = lr_sofo in
@@ -59,17 +62,24 @@ let optimise ~max_iter =
         let loss, new_state = O.step ~config:(config k) ~state ~data ~args:() in
         latest_state := Some new_state;
         (* display some useful info to monitor progress *)
-        Convenience.print
-          [%message (k : int) (loss : float) (!M.current_acc : float) (skipped : int)];
+        let msg =
+          [%message
+            (k : int)
+              (loss : float)
+              (!M.current_acc : float)
+              (!M.bce : float)
+              (skipped : int)]
+        in
+        one_line msg;
         (* save some useful info to file to plot progress; e.g. with gnuplot *)
         Mat.(
           save_txt
             ~append:true
             ~out:(in_dir file)
             (of_array
-               [| Float.of_int k; loss; !M.current_acc; Float.of_int skipped |]
+               [| Float.of_int k; loss; !M.current_acc; !M.bce; Float.of_int skipped |]
                1
-               4));
+               5));
         (* save the parameters every now and then *)
         if k % log_every = 0
         then (

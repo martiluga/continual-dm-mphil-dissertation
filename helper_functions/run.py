@@ -81,21 +81,18 @@ def use_wandb(args, folder_path):
 
 # dynamically load metrics to wandb - not configured yet
 def wandb_log_train_metrics(run, line):
+    new_line = clean_line(line)
+    print('new line:', new_line)
     try:
         if 'loss' in line:
-            new_line = clean_line(line)
-            k, loss, acc = [new_line[1], new_line[3], new_line[5]]
+            k, loss, acc, bce_loss, skipped = [new_line[1], new_line[3], new_line[5], new_line[7], new_line[9]]
             run.log({
                 "k": int(k),
                 "loss": float(loss),
                 "acc": float(acc),
-            })
-        if 'skipped' in line:
-            new_line = clean_line(line)
-            skipped = new_line[1]
-            run.log({
+                "bce_loss": float(bce_loss),
                 "skipped": int(skipped)
-            })        
+            })    
         return True
     except (ValueError, IndexError):
         print('Error happened in wandb_log_metrics.')

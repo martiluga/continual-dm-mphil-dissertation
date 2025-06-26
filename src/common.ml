@@ -6,6 +6,7 @@ open Typ
 open Args
 module A = Owl.Dense.Matrix.Generic
 module Sys = Stdlib.Sys
+open Sofo
 
 type version =
   [ `cued_change
@@ -201,6 +202,7 @@ module M = struct
 
   (*ref is a special type of mutable cell that can hold and update a value*)
   let current_acc = ref 0.
+  let bce = ref 0.
 
   (* custom forward-differentiation thorugh log_sigmoid *)
   let log_sigmoid (u, du) =
@@ -364,11 +366,11 @@ module M = struct
     (*essentially it retrieves batch size*)
     let batch_size = List.nth_exn (Tensor.shape data.stimuli) 1 in
     let state = R.init_state { batch_size } prms in
-    let _, _, loss, ggn =
+    let _, _, loss, ggn, bce_loss =
       List.fold
         times
-        ~init:(state, None, f 0., f 0.)
-        ~f:(fun (state, feedback, loss, ggn) t ->
+        ~init:(state, None, f 0., f 0., f 0.)
+        ~f:(fun (state, feedback, loss, ggn, bce_loss) t ->
           (*step for automatic memory management to free unused memory*)
           Stdlib.Gc.major ();
           let return, label, feedback =
@@ -396,6 +398,9 @@ module M = struct
           let acc = Tensor.mean (primal_detach equivalence) |> Tensor.to_float0_exn in
           (*computing exponential moving average*)
           (current_acc := Float.((0.1 * acc) + (0.9 * !current_acc)));
+          let bce_loss =
+            bce_loss + ((f 1. - const label) * logits) - log_sigmoid logits
+          in
           let ggn =
             try
               (*take an option value (which might be Some x or None), and return the value x if it’s Some
@@ -426,9 +431,15 @@ module M = struct
               Stdio.print_endline "error in GGN!";
               ggn
           in
-          return.state, feedback, loss, ggn)
+          return.state, feedback, loss, ggn, bce_loss)
     in
     let loss = squeeze ~dim:1 loss / f Float.(of_int t_max) in
+    let bce_val =
+      primal_detach (squeeze ~dim:1 bce_loss / f Float.(of_int t_max))
+      |> Tensor.mean
+      |> Tensor.to_float0_exn
+    in
+    bce := bce_val;
     loss, Tensor.(primal ggn / f Float.(of_int batch_size * of_int t_max))
 
   let f ~update ~data ~init ~args:() (prms : P.M.t) =

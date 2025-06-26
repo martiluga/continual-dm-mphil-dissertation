@@ -46,7 +46,7 @@ def save_to_json(args, folder_path: str):
 
 # remove unwanted things for printing
 def clean_line(line):
-    line = line.replace('(', '').replace(')', '').strip().split()
+    line = line.replace('(', ' ').replace(')', ' ').strip().split()
     return line
 
 # given two dataframes, add new columns to existing

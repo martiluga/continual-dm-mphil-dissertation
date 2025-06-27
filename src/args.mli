@@ -35,3 +35,4 @@ val rotation_flag : string
 val loss_flag : string
 val add_a_offset : bool
 val add_noise : bool
+val plastic_dim : int

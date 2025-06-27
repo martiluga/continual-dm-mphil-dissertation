@@ -344,6 +344,7 @@ module VanillaV2 = struct
       val in_dim : int
       val out_dim : int
       val fb_dim : int
+      val plastic_dim : int
     end) :
     T
     with type 'a state = 'a state
@@ -534,7 +535,7 @@ module VanillaV2 = struct
       { bias
       ; recurrent_weights = Prms.free (gaussian ~sigma:Float.(0.4 * z) [ dim; dim ])
       ; input_weights = Prms.free (gaussian ~sigma:1.0 [ in_dim; dim ])
-      ; output_weights_init = Prms.free (gaussian ~sigma:z [ dim; dim ])
+      ; output_weights_init = Prms.free (gaussian ~sigma:z [ dim; plastic_dim ])
       ; feedback_weights = Prms.free (gaussian ~sigma:0.01 [ fb_dim; dim ])
       ; (* TODO: potentially change baseline dimensions so they are equal to fb *)
         fixed_readout_weights =
@@ -543,10 +544,10 @@ module VanillaV2 = struct
           (* initialisation set at this value *)
       ; bias_baseline = Prms.free (constant 0.3 [ 1 ])
       ; weights_baseline = Prms.free (gaussian ~sigma:0. [ dim; 1 ])
-      ; err_bias_post = Prms.const (constant 1. [ dim ])
+      ; err_bias_post = Prms.const (constant 1. [ plastic_dim ])
       ; err_bias_pre = Prms.const (constant 1. [ dim ])
       ; err_weights_pre = Prms.const (gaussian ~sigma:0. [ dim; dim ])
-      ; err_weights_post = Prms.const (gaussian ~sigma:0. [ dim; dim ])
+      ; err_weights_post = Prms.const (gaussian ~sigma:0. [ dim; plastic_dim ])
       ; learning_rate = Prms.free (constant 0.001 [ 1 ])
       ; weight_decay =
           Prms.free (constant 3. [ 1 ])

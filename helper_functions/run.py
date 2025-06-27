@@ -181,6 +181,7 @@ def parse_duneproj_args(remaining_argv):
     parser.add_argument("--loss_flag", type=str, required=False, default="logits_output", help="Type of loss to be computed: default will be logits_output.")
     parser.add_argument("--add_a_offset", dest="add_a_offset", action="store_true", help="Add offset if this flag is set.")
     parser.add_argument("--add_noise", dest="add_noise", action="store_true")
+    parser.add_argument("--plastic_dim", type=int, required=False, default=32, help="Plastic dimensions for V2 of RNN.")
     return parser.parse_args(remaining_argv)
 
 # parse arguments that we do not want to add to dune project run

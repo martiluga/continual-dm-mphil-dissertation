@@ -157,6 +157,7 @@ module R = Rnn.VanillaV2.Make (struct
     let in_dim = in_dim
     let out_dim = out_dim
     let fb_dim = fb_dim
+    let plastic_dim = plastic_dim
   end)
 
 (* SOFO wrapper *)

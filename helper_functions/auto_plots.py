@@ -63,7 +63,10 @@ def plot_ctxs_acc(ctxs_df, accs_df, folder_path=None, cmap=plt.cm.viridis):
     ax.set_ylabel("Accuracy")
     ax.set_title("Accuracy Colored by Context")
 
-    terminate_plt(folder_path, "plot_ctxs_accs")
+    if folder_path:
+        terminate_plt(folder_path, "plot_ctxs_accs")
+    else:
+        plt.show()
 
 # plot histograms with angles
 def plot_histogram_angles(movement_df, timesteps, name, folder_path=None, batch_size=256, cmap=plt.cm.viridis, vertical=True):
@@ -97,7 +100,10 @@ def plot_histogram_angles(movement_df, timesteps, name, folder_path=None, batch_
         axs[0].set_ylabel("Count")
         fig.supxlabel("Angle (°)", y=0.05)
 
-    terminate_plt(folder_path, "histogram_angles_"+name)
+    if folder_path:
+        terminate_plt(folder_path, "histogram_angles_"+name)
+    else:
+        plt.show()
 
 # this gives out a 3d histogram with angles
 def plot_3d_histogram_angles(movement_df, name, folder_path=None, batch_size=256, bin_size=10, cmap=plt.cm.viridis):
@@ -122,7 +128,10 @@ def plot_3d_histogram_angles(movement_df, name, folder_path=None, batch_size=256
 
     fig.colorbar(plt.cm.ScalarMappable(norm=norm, cmap=cmap), ax=ax, shrink=0.6, pad=0.05, label='Vector count')
 
-    terminate_plt(folder_path, "3d_histogram_angles_"+name)
+    if folder_path:
+        terminate_plt(folder_path, "3d_histogram_angles_"+name)
+    else:
+        plt.show()
 
 # plot polar histogram
 def plot_polar_2dhistogram(movement_df, timesteps, name, folder_path=None, cmap=plt.cm.viridis):
@@ -149,7 +158,10 @@ def plot_polar_2dhistogram(movement_df, timesteps, name, folder_path=None, cmap=
     cbar_ax = fig.add_subplot(gs[0, -1])
     fig.colorbar(sm, cax=cbar_ax, label='Vector Count')
 
-    terminate_plt(folder_path, 'polar_2d_histogram_'+name)
+    if folder_path:
+        terminate_plt(folder_path, "polar_2d_histogram_"+name)
+    else:
+        plt.show()
 
 # plot animation of polar 2d histogram
 def animate_polar_histogram(df, name, max_frames=100, bins=36, cmap=plt.cm.viridis,
@@ -283,7 +295,10 @@ def plot_polar_2d_boundaries(movement_df, stimuli_df, in_boundaries_df, out_boun
         ax3.set_ylim(0, mov_max * 1.1)
         ax3.set_theta_zero_location("N"); ax3.set_theta_direction(-1)
 
-    terminate_plt(folder_path, "plot_polar_2d_boundaries_"+name+"_batch_index_"+str(select_batch))
+    if folder_path:
+        terminate_plt(folder_path, "plot_polar_2d_boundaries_"+name+"_batch_index_"+str(select_batch))
+    else:
+        plt.show()
 
 # plot polar histograms of 2d boundaries
 def plot_polar_2d_boundaries_vother(movement_df, stimuli_df, in_boundaries_df, out_boundaries_df,
@@ -351,7 +366,10 @@ def plot_polar_2d_boundaries_vother(movement_df, stimuli_df, in_boundaries_df, o
         ax1.set_yticklabels([]); ax1.set_ylim(0, max(mov_counts)*1.1)
         ax1.set_theta_zero_location("N"); ax1.set_theta_direction(-1)
 
-    terminate_plt(folder_path, "plot_polar_2d_boundaries_v2")
+    if folder_path:
+        terminate_plt(folder_path, "plot_polar_2d_boundaries_v2")
+    else:
+        plt.show()
 
 # plot value statistics over time
 def plot_vs(vs_df, folder_path=None, cmap=plt.cm.viridis):
@@ -456,7 +474,10 @@ def plot_cosine_similarity(df_stim, df_out, folder_path=None, name="stim_out_", 
     plt.xlabel("Timestep")
     plt.ylabel("Absolute Cosine Similarity")
     plt.ylim(-1, 1)
-    plt.title("Absolute Cosine Similarity Between Stimulus and Output Vectors")
+    if name == 'stim_out_':
+        plt.title("Absolute Cosine Similarity Between Stimulus and Output Vectors")
+    elif name == 'outb_out_':
+        plt.title("Absolute Cosine Similarity Between Output Boundaries and Output Vectors")
     plt.legend()
     if folder_path:
         terminate_plt(folder_path, "cosine_similarity_"+name)

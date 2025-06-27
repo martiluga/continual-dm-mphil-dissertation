@@ -197,7 +197,7 @@ def animate_polar_histogram(df, name, max_frames=100, bins=36, cmap=plt.cm.virid
 
 # plot polar histogram
 def plot_polar_2d_boundaries(movement_df, stimuli_df, in_boundaries_df, out_boundaries_df, name,
-                            timesteps, select_batch = 128,
+                            timesteps, select_batch=0,
                             folder_path=None, batch_size=256, cmap=plt.cm.viridis):
     use_latex()
     mov_x, mov_y     = get_2d_coords(movement_df,      batch_size)
@@ -560,7 +560,7 @@ def plot_angle_diff_histogram(df_stim, df_out, timesteps, batch_size=256, folder
         plt.show()
 
 # plot first and second singular values throughout time
-def plot_svd_first_second(df_output_weights, df_ctxs, hidden_dim=64, folder_path=None, cmap=plt.cm.viridis):
+def plot_svd_first_second(df_output_weights, df_ctxs, folder_path=None, hidden_dim=64, cmap=plt.cm.viridis):
     use_latex()
     weights = df_output_weights.values
     weights = weights.reshape(-1, hidden_dim, 2)
@@ -587,7 +587,7 @@ def plot_svd_first_second(df_output_weights, df_ctxs, hidden_dim=64, folder_path
         plt.show()
 
 # plot ratio of second to first singular values across time
-def plot_svd_ratio(df_output_weights, df_ctxs, hidden_dim=64, folder_path=None, cmap=plt.cm.viridis):
+def plot_svd_ratio(df_output_weights, df_ctxs, folder_path=None, hidden_dim=64, cmap=plt.cm.viridis):
     use_latex()
     weights = df_output_weights.values
     weights = weights.reshape(-1, hidden_dim, 2)
@@ -660,8 +660,10 @@ def plot_boundaries_signs_hist(df_stim, df_out, df_inb, df_outb, batch_size=256,
         plt.show()
 
 # plot circular vectors along timesteps
-def plot_circular_rightvectors_singlebatch(df_output_weights, folder_path, batch=0, type='First', cmap=plt.cm.viridis):
-    U_t, S_t, V_t = np.linalg.svd(df_output_weights, full_matrices=False)   # Vt is 2×2
+def plot_circular_rightvectors_singlebatch(df_output_weights, folder_path, hidden_dim=64, batch=0, type='First', cmap=plt.cm.viridis):
+    weights = df_output_weights.values
+    weights = weights.reshape(-1, hidden_dim, 2)
+    U_t, S_t, V_t = np.linalg.svd(weights, full_matrices=False)   # Vt is 2×2
     fig, ax = plt.subplots(figsize=(8, 6))
     circle = plt.Circle((0, 0), 1, fill=False, color='gray', linestyle='--')
     ax.add_artist(circle)
@@ -729,9 +731,11 @@ def plot_boundaries_singlebatch(df_outboundaries, folder_path, batch_size=256, b
         plt.show()
 
 # scatter plot of angular differences for a single batch in absolute cosine
-def plot_scatter_angular_diff_singlebatch(df_outboundaries, df_output_weights, folder_path=None, batch=0, type='First', cmap=plt.cm.viridis):
+def plot_scatter_angular_diff_singlebatch(df_outboundaries, df_output_weights, folder_path=None, hidden_dim=64, batch=0, type='First', cmap=plt.cm.viridis):
     outb_array = df_outboundaries.to_numpy().reshape(-1, 256, 2)
-    U_t, S_t, V_t = np.linalg.svd(df_output_weights, full_matrices=False)
+    weights = df_output_weights.values
+    weights = weights.reshape(-1, hidden_dim, 2)
+    U_t, S_t, V_t = np.linalg.svd(weights, full_matrices=False)
 
     T = len(V_t)
     angles = np.zeros(T)
@@ -793,96 +797,119 @@ def load_datasets(args):
     dfs['timesteps'] = get_default_timesteps(args)
     return dfs
 
-# argument parser
+# helper for weight plots
+def generate_weight_plots(args, dfs, path):
+    df_output_weights = dfs.get('output_weights')
+    df_outboundaries = dfs.get('active_out_boundaries')
+    df_ctxs = dfs.get('ctxs')
+    df_outputs = dfs.get('outputs')
+
+    if df_output_weights is None or df_outboundaries is None or df_ctxs is None:
+        return
+
+    plot_svd_first_second(df_output_weights, df_ctxs, path, args.hidden_dim,)
+    plot_svd_ratio(df_output_weights, df_ctxs, path, args.hidden_dim,)
+    plot_cosine_similarity(df_outputs, df_outboundaries, path, name='outb_out_')
+    plot_boundaries_singlebatch(df_outboundaries, path, batch_size=args.batch_size, batch=args.select_batch)
+
+    for name in ['First', 'Second']:
+        plot_circular_rightvectors_singlebatch(df_output_weights, path, hidden_dim=args.hidden_dim,
+                                               type=name, batch=args.select_batch)
+        plot_scatter_angular_diff_singlebatch(df_outboundaries, df_output_weights, path, hidden_dim=args.hidden_dim, 
+                                              type=name, batch=args.select_batch)
+
+# creating dispatchers
+def create_plot_dispatcher():
+    return {
+        'ctxs_acc': lambda args, dfs, path: plot_ctxs_acc(
+            dfs['ctxs'].iloc[:, args.select_batch], dfs['acc'], path),
+
+        'vs': lambda args, dfs, path: (
+            plot_vs(dfs['vs'], path),
+            plot_vs_heatmap(dfs['vs'], path)
+        ),
+
+        'stim_out': lambda args, dfs, path: [
+            plot_angle_diff_histogram(dfs['stimuli'], dfs['outputs'], folder_path=path, timesteps=dfs['timesteps']),
+            plot_polar_hist_angle_diff(dfs['stimuli'], dfs['outputs'], dfs['timesteps'], folder_path=path),
+            plot_cosine_similarity(dfs['stimuli'], dfs['outputs'], folder_path=path),
+            plot_angular_error(dfs['stimuli'], dfs['outputs'], folder_path=path),
+            plot_vector_field(dfs['stimuli'], dfs['outputs'], folder_path=path)
+        ],
+
+        'weights': lambda args, dfs, path: generate_weight_plots(args, dfs, path),
+
+        'signs_boundaries': lambda args, dfs, path: plot_boundaries_signs_hist(
+            dfs['stimuli'], dfs['outputs'],
+            dfs['active_in_boundaries'], dfs['active_out_boundaries'],
+            args.batch_size, path
+        )
+    }
+
+def create_filename_plot_dispatcher():
+    return {
+        'hist_angles': lambda df, args, dfs, path, name: plot_histogram_angles(
+            df, dfs['timesteps'], folder_path=path, name=name
+        ),
+        'polar_2d_hist': lambda df, args, dfs, path, name: plot_polar_2dhistogram(
+            df, dfs['timesteps'], folder_path=path, name=name
+        ),
+        'polar_2d_boundaries': lambda df, args, dfs, path, name: plot_polar_2d_boundaries(
+            df, dfs['stimuli'], dfs['active_in_boundaries'], dfs['active_out_boundaries'],
+            name=name, timesteps=dfs['timesteps'], select_batch=args.select_batch, batch_size=args.batch_size, folder_path=path
+        ),
+        '3d_hist': lambda df, args, dfs, path, name: plot_3d_histogram_angles(
+            df, folder_path=path, name=name
+        ),
+        'animate_polar_2d': lambda df, args, dfs, path, name: animate_polar_histogram(
+            df, name=name, folder_path=path, max_frames=50
+        )
+    }
+
+# --- Argument Parser ---
 def parse_data_args():
     parser = argparse.ArgumentParser(description="Arguments for plotting.")
     parser.add_argument('--results_folder', type=str, help="Path to results folder")
-    parser.add_argument("--sep", required=False, default='\t', type=str, help="Type of separator used in the file")
-    parser.add_argument("--plots_folder", type=str, default="plots", help="Basename for plots folder.")
-    parser.add_argument("--timesteps", nargs='*', type=int, help="Specify timesteps to visualize.")
-    parser.add_argument("--type_plot", nargs='*', default=['all'], help="Specify plot types to generate. Use 'all' or list of types.")
-    parser.add_argument("--filenames", nargs='*', default=['outputs', 'movs'], help="Specify the types of files to be plotted.")
-    parser.add_argument("--select_batch", type=int, default=0, help="Need to select a batch to observe.")
-    parser.add_argument("--hidden_dim", required=False, type=int, default=64, help="Hidden dimensions.")
-    parser.add_argument("--batch_size", required=False, type=int, default=256, help="Batch dimensions.")
+    parser.add_argument("--sep", default='\t', type=str, help="Separator in data files")
+    parser.add_argument("--plots_folder", default="plots", help="Basename for plots folder.")
+    parser.add_argument("--timesteps", nargs='*', type=int, help="Timesteps to visualize.")
+    parser.add_argument("--type_plot", nargs='*', default=['all'], help="Which plots to generate.")
+    parser.add_argument("--filenames", nargs='*', default=['outputs', 'movs'], help="File types to be plotted.")
+    parser.add_argument("--select_batch", type=int, default=0, help="Batch to observe.")
+    parser.add_argument("--hidden_dim", type=int, default=64, help="Hidden dimension.")
+    parser.add_argument("--batch_size", type=int, default=256, help="Batch size.")
     return parser.parse_args()
 
-# generate all plots
+# --- Main Plot Runner ---
 def generate_plots():
     args = parse_data_args()
-    # default args
-    folder_path = make_folder_unique(args.results_folder + "/" + args.plots_folder)
-    timesteps = get_default_timesteps(args)
+    folder_path = make_folder_unique(f"{args.results_folder}/{args.plots_folder}")
+    dfs = load_datasets(args)
+    PLOT_DISPATCH = create_plot_dispatcher()
+    FILENAME_PLOT_DISPATCH = create_filename_plot_dispatcher()
 
-    try:
-        # TODO: Make it more modular
-        # choose plot type
+    if True:
+        # Handle global plot types
+        for plot_type in args.type_plot:
+            if plot_type == 'all':
+                for fn in PLOT_DISPATCH.values():
+                    fn(args, dfs, folder_path)
+                break
+            elif plot_type in PLOT_DISPATCH:
+                PLOT_DISPATCH[plot_type](args, dfs, folder_path)
 
-        if 'ctxs_acc' in args.type_plot or 'all' in args.type_plot:
-            df_accs = get_clean_df(args.results_folder+"/acc", sep=args.sep)
-            df_ctxs = get_clean_df(args.results_folder+"/ctxs", sep=args.sep)
-            plot_ctxs_acc(df_ctxs.iloc[:,args.select_batch], df_accs, folder_path)
-        
-        # plot vs file
-        if "vs" in args.type_plot or 'all' in args.type_plot:
-            df_vs = get_clean_df(args.results_folder+"/vs", sep=args.sep)
-            plot_vs(df_vs, folder_path)
-            plot_vs_heatmap(df_vs, folder_path)
-
-        # plot stimulus vs out files
-        if 'stim_out' in args.type_plot or 'all' in args.type_plot:
-            df_stim = get_clean_df(args.results_folder+"/stimuli", sep=args.sep)
-            df_out = get_clean_df(args.results_folder+"/outputs", sep=args.sep)
-            plot_angle_diff_histogram(df_stim, df_out, folder_path=folder_path, timesteps=timesteps)
-            plot_polar_hist_angle_diff(df_stim, df_out, timesteps, folder_path=folder_path)
-            plot_cosine_similarity(df_stim, df_out, folder_path=folder_path)
-            plot_angular_error(df_stim, df_out, folder_path=folder_path)
-            plot_vector_field(df_stim, df_out, folder_path=folder_path)
-            plot_angle_diff_histogram(df_stim, df_out, timesteps, folder_path=folder_path)
-
-        # plot files of movs, channels, outputs ...
+        # Handle filename-specific plots
         for name in args.filenames:
-            df = get_clean_df(args.results_folder+"/"+name, sep=args.sep)
-            timesteps = get_default_timesteps(args)
-            if 'hist_angles' in args.type_plot or 'all' in args.type_plot:
-                plot_histogram_angles(df, timesteps=timesteps, folder_path=folder_path, name=name)
-            if 'polar_2d_hist' in args.type_plot or 'all' in args.type_plot:
-                plot_polar_2dhistogram(df, timesteps=timesteps, folder_path=folder_path, name=name)
-            if 'polar_2d_boundaries' in args.type_plot or 'all' in args.type_plot:
-                df_stimulus = get_clean_df(args.results_folder+"/stimuli", sep=args.sep)
-                df_inboundaries = get_clean_df(args.results_folder+"/active_in_boundaries", sep=args.sep)
-                df_outboundaries = get_clean_df(args.results_folder+"/active_out_boundaries", sep=args.sep)
-                plot_polar_2d_boundaries(df, df_stimulus, df_inboundaries, df_outboundaries,
-                                        select_batch=args.select_batch, timesteps=timesteps,
-                                        folder_path=folder_path, name=name)
-            if '3d_hist' in args.type_plot or 'all' in args.type_plot:
-                plot_3d_histogram_angles(df, folder_path=folder_path, name=name)
-            if 'animate_polar_2d' in args.type_plot or 'all' in args.type_plot:
-                animate_polar_histogram(df, name=name, folder_path=folder_path, max_frames=50)
+            df = get_clean_df(f"{args.results_folder}/{name}", sep=args.sep)
+            for plot_type in args.type_plot:
+                if plot_type == 'all':
+                    for fn in FILENAME_PLOT_DISPATCH.values():
+                        fn(df, args, dfs, folder_path, name)
+                    break
+                elif plot_type in FILENAME_PLOT_DISPATCH:
+                    FILENAME_PLOT_DISPATCH[plot_type](df, args, dfs, folder_path, name)
 
-        # plot weights now
-        if 'weights' in args.type_plot or 'all' in args.type_plot:
-            df_output_weights = get_clean_df(args.results_folder+"/output_weights", sep=args.sep)
-            df_outboundaries = get_clean_df(args.results_folder+"/active_out_boundaries", sep=args.sep)
-            plot_svd_first_second(df_output_weights, df_ctxs, args.hidden_dim, folder_path)
-            plot_svd_ratio(df_output_weights, df_ctxs, args.hidden_dim, folder_path)
-            plot_cosine_similarity(df_outputs, df_outboundaries, folder_path, name='outb_out_')
-            plot_boundaries_singlebatch(df_outboundaries, folder_path, batch_size=args.batch_size, batch=args.select_batch)
-            for name in ['First', 'Second']:
-                plot_circular_rightvectors_singlebatch(df_output_weights, folder_path, type=name, batch=args.select_batch)
-                plot_scatter_angular_diff_singlebatch(df_outboundaries, df_output_weights, folder_path, type=name, batch=args.select_batch)
 
-        # plot signs of boundaries
-        if 'signs_boundaries' in args.type_plot or 'all' in args.type_plot:
-            df_stimulus = get_clean_df(args.results_folder+"/stimuli", sep=args.sep)
-            df_inboundaries = get_clean_df(args.results_folder+"/active_in_boundaries", sep=args.sep)
-            df_outboundaries = get_clean_df(args.results_folder+"/active_out_boundaries", sep=args.sep)
-            df_outputs = get_clean_df(args.results_folder+"/outputs", sep=args.sep)
-            plot_boundaries_signs_hist(df_stimulus, df_outputs, df_inboundaries, df_outboundaries, args.batch_size, folder_path)
-
-    except Exception as e:
-        print("An error occurred during plot generation:")
-        print(f"{type(e).__name__}: {e}")
 
 # main script function
 # TODO: make slightly more generalizable

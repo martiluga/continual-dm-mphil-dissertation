@@ -28,7 +28,7 @@ def get_2d_coords(movement_df, batch_size=256, batch_idx=None):
     y = reshaped[:, :, 1]
 
     # only if having to select batch
-    if batch_idx:
+    if batch_idx is not None:
         x = x[:, batch_idx]
         y = y[:, batch_idx]
     return x, y

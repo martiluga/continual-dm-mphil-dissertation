@@ -9,6 +9,7 @@ import matplotlib.gridspec as gridspec
 import argparse
 from matplotlib.animation import FuncAnimation
 from matplotlib.colors import Normalize
+from mpl_toolkits.axes_grid1 import make_axes_locatable
 
 # defining functions
 def use_latex():
@@ -367,7 +368,7 @@ def plot_vs(vs_df, folder_path=None, cmap=plt.cm.viridis):
     plt.plot(timesteps, mean, color=cmap(0.7), label='Mean', linewidth=2)
     plt.fill_between(timesteps, mean - std, mean + std, 
                    color=cmap(0.4), alpha=0.3, label='±1 Std')
-    plt.ylim([0.3, 1])
+    plt.tight_layout()
     #plt.fill_between(timesteps, percentile_5, percentile_95,
                    #color=cmap(0.2), alpha=0.3, label='5-95th Percentile')
     
@@ -439,7 +440,7 @@ def plot_polar_hist_angle_diff(df_stim, df_out, timesteps, folder_path=None, bat
         plt.show()
 
 # cosine similarity plot in degrees
-def plot_cosine_similarity(df_stim, df_out, folder_path=None, batch_size=256, cmap=plt.cm.viridis):
+def plot_cosine_similarity(df_stim, df_out, folder_path=None, name="stim_out_", batch_size=256, cmap=plt.cm.viridis):
     use_latex()
     stim_array = df_stim.to_numpy().reshape(-1, batch_size, 2)
     out_array = df_out.to_numpy().reshape(-1, batch_size, 2)
@@ -453,12 +454,12 @@ def plot_cosine_similarity(df_stim, df_out, folder_path=None, batch_size=256, cm
     plt.plot(mean_cos, color=cmap(0.7), label="Mean Cosine Similarity")
     plt.fill_between(np.arange(len(mean_cos)), mean_cos - std_cos, mean_cos + std_cos, color=cmap(0.4), alpha=0.3, label="\u00b11 Standard Deviation")
     plt.xlabel("Timestep")
-    plt.ylabel("Cosine Similarity")
+    plt.ylabel("Absolute Cosine Similarity")
     plt.ylim(-1, 1)
-    plt.title("Cosine Similarity Between Stimulus and Output Vectors")
+    plt.title("Absolute Cosine Similarity Between Stimulus and Output Vectors")
     plt.legend()
     if folder_path:
-        terminate_plt(folder_path, "cosine_similarity_")
+        terminate_plt(folder_path, "cosine_similarity_"+name)
     else:
         plt.show()
 
@@ -558,6 +559,208 @@ def plot_angle_diff_histogram(df_stim, df_out, timesteps, batch_size=256, folder
     else:
         plt.show()
 
+# plot first and second singular values throughout time
+def plot_svd_first_second(df_output_weights, df_ctxs, hidden_dim=64, folder_path=None, cmap=plt.cm.viridis):
+    use_latex()
+    weights = df_output_weights.values
+    weights = weights.reshape(-1, hidden_dim, 2)
+    U_t, S_t, V_t = np.linalg.svd(weights, full_matrices=False)
+
+    fig, ax = plt.subplots(figsize=(10, 4))
+
+    colors = cmap([0.2, 0.8])
+    ax.plot(S_t[:,0], color=colors[0], label='First singular value')
+    ax.plot(S_t[:,1], color=colors[1], label='Second singular value')
+    ax.set_xlabel('Timestep')
+    ax.set_ylabel('Singular value')
+    ax.legend()
+
+    # Overlay context transitions with transparency
+    contexts = df_ctxs.iloc[:,0].values.reshape(1, -1)
+    ax.imshow(contexts, extent=[0, len(contexts[0]), ax.get_ylim()[0], ax.get_ylim()[1]],
+              aspect='auto', cmap='viridis', alpha=0.2, zorder=0)
+
+    plt.tight_layout()
+    if folder_path:
+        terminate_plt(folder_path, "svd_first_second_")
+    else:
+        plt.show()
+
+# plot ratio of second to first singular values across time
+def plot_svd_ratio(df_output_weights, df_ctxs, hidden_dim=64, folder_path=None, cmap=plt.cm.viridis):
+    use_latex()
+    weights = df_output_weights.values
+    weights = weights.reshape(-1, hidden_dim, 2)
+    U_t, S_t, V_t = np.linalg.svd(weights, full_matrices=False)
+
+    fig2, ax2 = plt.subplots(figsize=(10, 4))
+
+    ratio = S_t[:,1] / S_t[:,0]
+    ax2.plot(ratio, color=cmap(0.5))
+    ax2.set_xlabel('Timestep')
+    ax2.set_ylabel('Ratio λ₂/λ₁')
+    ax2.set_title('Ratio of Second to First Singular Value')
+
+    # Overlay context transitions with transparency
+    contexts = df_ctxs.iloc[:,0].values.reshape(1, -1)
+    ax2.imshow(contexts, extent=[0, len(contexts[0]), ax2.get_ylim()[0], ax2.get_ylim()[1]],
+               aspect='auto', cmap='viridis', alpha=0.2, zorder=0)
+
+    plt.tight_layout()
+    if folder_path:
+        terminate_plt(folder_path, "svd_ratio_")
+    else:
+        plt.show()
+
+# plot histogram of dot product bt inputb and stimulus and outputb and output
+def plot_boundaries_signs_hist(df_stim, df_out, df_inb, df_outb, batch_size=256, folder_path=None, cmap=plt.cm.viridis):
+    select_batch = slice(0, batch_size)
+    outb_array = (df_outb.to_numpy().reshape(-1, 256, 2))[:, select_batch, :]
+    inb_array = (df_inb.to_numpy().reshape(-1, 256, 2))[:, select_batch, :]
+    out_array = (df_out.to_numpy().reshape(-1, 256, 2))[:, select_batch, :]
+    stim_array = (df_stim.to_numpy().reshape(-1, 256, 2))[:, select_batch, :]
+
+    # Cosine similarity y-axis
+    y1_dot = np.sum(outb_array * out_array, axis=-1)
+    y1_norms = np.linalg.norm(outb_array, axis=-1) * np.linalg.norm(out_array, axis=-1) + 1e-12
+    y1 = y1_dot / y1_norms
+    y2_dot = np.sum(inb_array * out_array, axis=-1)
+    y2_norms = np.linalg.norm(inb_array, axis=-1) * np.linalg.norm(out_array, axis=-1) + 1e-12
+    y2 = y2_dot / y2_norms
+
+    # Sign of cosine similarity for x-axis
+    x_dot = np.sum(stim_array * inb_array, axis=-1)
+    x_norms = np.linalg.norm(stim_array, axis=-1) * np.linalg.norm(inb_array, axis=-1) + 1e-12
+    x = np.sign(x_dot / x_norms)
+
+    color_pos = cmap(0.85)
+    color_neg = cmap(0.15)
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 4))
+
+    # Output boundaries histogram
+    ax1.hist(y1[x > 0], bins=30, alpha=0.7, label='Positive x', color=color_pos)
+    ax1.hist(y1[x < 0], bins=30, alpha=0.7, label='Negative x', color=color_neg)
+    ax1.set_title('Output Boundaries Distribution')
+    ax1.set_xlabel('Boundaries · Output cosine similarity')
+    ax1.set_ylabel('Count')
+    ax1.legend()
+
+    # Input boundaries histogram
+    ax2.hist(y2[x > 0], bins=30, alpha=0.7, label='Positive x', color=color_pos)
+    ax2.hist(y2[x < 0], bins=30, alpha=0.7, label='Negative x', color=color_neg)
+    ax2.set_title('Input Boundaries Distribution')
+    ax2.set_xlabel('Boundaries · Output cosine similarity')
+    ax2.set_ylabel('Count')
+    ax2.legend()
+
+    plt.tight_layout()
+    if folder_path:
+        terminate_plt(folder_path, "boundaries_signs")
+    else:
+        plt.show()
+
+# plot circular vectors along timesteps
+def plot_circular_rightvectors_singlebatch(df_output_weights, folder_path, batch=0, type='First', cmap=plt.cm.viridis):
+    U_t, S_t, V_t = np.linalg.svd(df_output_weights, full_matrices=False)   # Vt is 2×2
+    fig, ax = plt.subplots(figsize=(8, 6))
+    circle = plt.Circle((0, 0), 1, fill=False, color='gray', linestyle='--')
+    ax.add_artist(circle)
+    norm = plt.Normalize(0, len(V_t)-1)
+
+    for i in range(len(V_t)):
+        if type.lower() == 'first':
+            pos = 0
+        else:
+            pos = 1
+
+        vec = V_t[i,pos]
+        ax.quiver(0, 0, vec[0], vec[1],
+                angles='xy', scale_units='xy', scale=1,
+                color=cmap(norm(i)))
+
+    sm = plt.cm.ScalarMappable(cmap=cmap, norm=norm)
+    sm.set_array([])
+    plt.colorbar(sm, ax=ax, label='Timestep')
+
+    ax.set_aspect('equal')
+    ax.set_xlim(-1.2, 1.2)
+    ax.set_ylim(-1.2, 1.2)
+    ax.grid(True)
+    ax.set_xlabel('X vector component')
+    ax.set_ylabel('Y vector component')
+    ax.set_title(type+' Right Singular Vector in Unit Circle')
+    plt.tight_layout()
+
+    if folder_path:
+        terminate_plt(folder_path,  f"{type.lower()}_circular_rightvectors_batch_"+str(batch)+"_")
+    else:
+        plt.show()
+
+# plot the boundary vectors along circumference to compare against right singular vectors
+def plot_boundaries_singlebatch(df_outboundaries, folder_path, batch_size=256, batch=0, cmap=plt.cm.viridis):
+    outb_array = (df_outboundaries.to_numpy().reshape(-1, batch_size, 2))
+    unique_vectors = np.unique(outb_array[:,0,:], axis=0)
+    fig, ax = plt.subplots(figsize=(8, 6))
+    circle = plt.Circle((0, 0), 1, fill=False, color='gray', linestyle='--')
+    ax.add_artist(circle)
+    norm = plt.Normalize(0, len(unique_vectors)-1)
+
+    for i, vec in enumerate(unique_vectors):
+        ax.quiver(0, 0, vec[0], vec[1], 
+                angles='xy', scale_units='xy', scale=1,
+                color=cmap(norm(i)),
+                label=f'Vector {i+1}')
+
+    sm = plt.cm.ScalarMappable(cmap=cmap, norm=norm)
+    sm.set_array([])
+    plt.colorbar(sm, ax=ax, label='Vector index')
+
+    ax.set_aspect('equal')
+    ax.set_xlim(-1.2, 1.2)
+    ax.set_ylim(-1.2, 1.2)
+    ax.grid(True)
+    ax.set_xlabel('X vector component')
+    ax.set_ylabel('Y vector component')
+    ax.set_title('Output Boundary Vectors in Unit Circle')
+
+    if folder_path:
+        terminate_plt(folder_path, "boundary_vectors_batch_"+str(batch)+"_")
+    else:
+        plt.show()
+
+# scatter plot of angular differences for a single batch in absolute cosine
+def plot_scatter_angular_diff_singlebatch(df_outboundaries, df_output_weights, folder_path=None, batch=0, type='First', cmap=plt.cm.viridis):
+    outb_array = df_outboundaries.to_numpy().reshape(-1, 256, 2)
+    U_t, S_t, V_t = np.linalg.svd(df_output_weights, full_matrices=False)
+
+    T = len(V_t)
+    angles = np.zeros(T)
+    boundaries = outb_array[:, batch, :]  # shape (T, 2)
+    unique_boundaries = np.unique(boundaries, axis=0)
+    boundary_colors = {tuple(vec): i for i, vec in enumerate(unique_boundaries)}
+    boundary_indices = [boundary_colors[tuple(b)] for b in boundaries]
+
+    for i in range(T):
+        v = V_t[i, 0] if type.lower() == 'first' else V_t[i, 1]
+        b = boundaries[i]
+        cos_sim = np.abs(np.dot(v, b) / (np.linalg.norm(v) * np.linalg.norm(b)))
+        angles[i] = np.degrees(np.arccos(np.clip(cos_sim, -1.0, 1.0)))
+
+    fig, ax = plt.subplots(figsize=(10, 5))
+    scatter = ax.scatter(np.arange(T), angles, c=boundary_indices, cmap=cmap)
+    plt.colorbar(scatter, ax=ax, label='Boundary Index')
+
+    ax.set_xlabel('Timestep')
+    ax.set_ylabel('Angle (degrees)')
+    ax.set_title(f'Angular Difference Between Output Boundaries and {type} Singular Vector\n(using absolute cosine)')
+    ax.grid(True)
+    plt.tight_layout()
+
+    if folder_path:
+        terminate_plt(folder_path, f"{type.lower()}_scatter_abs_angle_diff_batch_{batch}_")
+    else:
+        plt.show()
+
 # get timesteps
 def get_default_timesteps(args):
     default_timesteps = [0, 300, 700, 1100]
@@ -567,6 +770,29 @@ def get_default_timesteps(args):
         timesteps = list(map(int, args.timesteps))
     return timesteps
 
+# centralized dataset loader
+def load_datasets(args):
+    dfs = {}
+    paths = {
+        'acc': "acc",
+        'ctxs': "ctxs",
+        'vs': "vs",
+        'stimuli': "stimuli",
+        'outputs': "outputs",
+        'output_weights': "output_weights",
+        'active_in_boundaries': "active_in_boundaries",
+        'active_out_boundaries': "active_out_boundaries"
+    }
+
+    for key, fname in paths.items():
+        try:
+            dfs[key] = get_clean_df(f"{args.results_folder}/{fname}", sep=args.sep)
+        except FileNotFoundError:
+            pass
+
+    dfs['timesteps'] = get_default_timesteps(args)
+    return dfs
+
 # argument parser
 def parse_data_args():
     parser = argparse.ArgumentParser(description="Arguments for plotting.")
@@ -575,8 +801,10 @@ def parse_data_args():
     parser.add_argument("--plots_folder", type=str, default="plots", help="Basename for plots folder.")
     parser.add_argument("--timesteps", nargs='*', type=int, help="Specify timesteps to visualize.")
     parser.add_argument("--type_plot", nargs='*', default=['all'], help="Specify plot types to generate. Use 'all' or list of types.")
-    parser.add_argument("--filenames", nargs='*', default=['outputs', 'channels', 'movs'], help="Specify the types of files to be plotted.")
-    parser.add_argument("--select_batch", type=int, default=128, help="Need to select a batch to observe.")
+    parser.add_argument("--filenames", nargs='*', default=['outputs', 'movs'], help="Specify the types of files to be plotted.")
+    parser.add_argument("--select_batch", type=int, default=0, help="Need to select a batch to observe.")
+    parser.add_argument("--hidden_dim", required=False, type=int, default=64, help="Hidden dimensions.")
+    parser.add_argument("--batch_size", required=False, type=int, default=256, help="Batch dimensions.")
     return parser.parse_args()
 
 # generate all plots
@@ -595,10 +823,13 @@ def generate_plots():
             df_ctxs = get_clean_df(args.results_folder+"/ctxs", sep=args.sep)
             plot_ctxs_acc(df_ctxs.iloc[:,args.select_batch], df_accs, folder_path)
         
+        # plot vs file
         if "vs" in args.type_plot or 'all' in args.type_plot:
             df_vs = get_clean_df(args.results_folder+"/vs", sep=args.sep)
             plot_vs(df_vs, folder_path)
             plot_vs_heatmap(df_vs, folder_path)
+
+        # plot stimulus vs out files
         if 'stim_out' in args.type_plot or 'all' in args.type_plot:
             df_stim = get_clean_df(args.results_folder+"/stimuli", sep=args.sep)
             df_out = get_clean_df(args.results_folder+"/outputs", sep=args.sep)
@@ -609,6 +840,7 @@ def generate_plots():
             plot_vector_field(df_stim, df_out, folder_path=folder_path)
             plot_angle_diff_histogram(df_stim, df_out, timesteps, folder_path=folder_path)
 
+        # plot files of movs, channels, outputs ...
         for name in args.filenames:
             df = get_clean_df(args.results_folder+"/"+name, sep=args.sep)
             timesteps = get_default_timesteps(args)
@@ -627,7 +859,27 @@ def generate_plots():
                 plot_3d_histogram_angles(df, folder_path=folder_path, name=name)
             if 'animate_polar_2d' in args.type_plot or 'all' in args.type_plot:
                 animate_polar_histogram(df, name=name, folder_path=folder_path, max_frames=50)
-                
+
+        # plot weights now
+        if 'weights' in args.type_plot or 'all' in args.type_plot:
+            df_output_weights = get_clean_df(args.results_folder+"/output_weights", sep=args.sep)
+            df_outboundaries = get_clean_df(args.results_folder+"/active_out_boundaries", sep=args.sep)
+            plot_svd_first_second(df_output_weights, df_ctxs, args.hidden_dim, folder_path)
+            plot_svd_ratio(df_output_weights, df_ctxs, args.hidden_dim, folder_path)
+            plot_cosine_similarity(df_outputs, df_outboundaries, folder_path, name='outb_out_')
+            plot_boundaries_singlebatch(df_outboundaries, folder_path, batch_size=args.batch_size, batch=args.select_batch)
+            for name in ['First', 'Second']:
+                plot_circular_rightvectors_singlebatch(df_output_weights, folder_path, type=name, batch=args.select_batch)
+                plot_scatter_angular_diff_singlebatch(df_outboundaries, df_output_weights, folder_path, type=name, batch=args.select_batch)
+
+        # plot signs of boundaries
+        if 'signs_boundaries' in args.type_plot or 'all' in args.type_plot:
+            df_stimulus = get_clean_df(args.results_folder+"/stimuli", sep=args.sep)
+            df_inboundaries = get_clean_df(args.results_folder+"/active_in_boundaries", sep=args.sep)
+            df_outboundaries = get_clean_df(args.results_folder+"/active_out_boundaries", sep=args.sep)
+            df_outputs = get_clean_df(args.results_folder+"/outputs", sep=args.sep)
+            plot_boundaries_signs_hist(df_stimulus, df_outputs, df_inboundaries, df_outboundaries, args.batch_size, folder_path)
+
     except Exception as e:
         print("An error occurred during plot generation:")
         print(f"{type(e).__name__}: {e}")

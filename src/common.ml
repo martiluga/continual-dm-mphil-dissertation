@@ -38,6 +38,8 @@ type feedback_type =
 type loss_type =
   [ `logits_output (* this is the default version *)
   | `logits_output_dr
+  | `logits_output_ortho
+  | `logits_output_dr_ortho
   ]
 
 let version : version =
@@ -139,6 +141,8 @@ let loss_type =
   match loss_flag with
   | "logits_output" -> `logits_output
   | "logits_output_dr" -> `logits_output_dr
+  | "logits_output_ortho" -> `logits_output_ortho
+  | "logits_output_dr_ortho" -> `logits_output_dr_ortho
   | other ->
     failwith
       (Printf.sprintf
@@ -377,14 +381,31 @@ module M = struct
           in
           (* collateral info contained movement and logits *)
           let _, logits, equivalence = return.collateral_info in
-          let use_dr =
+          let use_dr, use_ortho =
             match loss_type with
-            | `logits_output_dr -> true
-            | `logits_output -> false
+            | `logits_output -> false, false
+            | `logits_output_dr -> true, false
+            | `logits_output_ortho -> false, true
+            | `logits_output_dr_ortho -> true, true
           in
           let maybe flag term = if flag then term else f 0. in
           let l2 x = f reg * sum_dim ~keepdim:true ~dim:(Some [ 1 ]) (sqr x) in
           let dr = Option.value_exn return.reward - return.baseline in
+          (* === Orthonormal Regularization on Readout Weights === *)
+          let w = return.state.output_weights in
+          (* wtw product *)
+          let wt_w = einsum [ w, "mni"; w, "mnj" ] "mij" in
+          let size = List.nth_exn (Tensor.shape (primal_detach wt_w)) 1 in
+          let identity =
+            Tensor.eye ~n:size ~options:(T Float, base.device)
+            |> Tensor.unsqueeze ~dim:0 (* now shape [1; i; i] *)
+            |> const
+          in
+          let ortho_vec =
+            let diff = wt_w - identity in
+            f reg / f 2. * sum_dim ~keepdim:false ~dim:(Some [ 1; 2 ]) (sqr diff)
+          in
+          let ortho_loss = ortho_vec |> unsqueeze ~dim:1 in
           let loss =
             (* add the current cross-entropy loss to the loss accumulator *)
             loss
@@ -392,6 +413,7 @@ module M = struct
             - log_sigmoid logits
             + l2 return.output
             + maybe use_dr (l2 dr)
+            + maybe use_ortho ortho_loss
           in
           (*computes mean value of reward and extracts single scalar float from tensor*)
           let acc = Tensor.mean (primal_detach equivalence) |> Tensor.to_float0_exn in
@@ -408,6 +430,7 @@ module M = struct
               let logits_t = tangent logits |> Option.value_exn |> const in
               let output_t = tangent return.output |> Option.value_exn |> const in
               let dr_t = tangent dr |> Option.value_exn |> const in
+              let wt_w_t = tangent wt_w |> Option.value_exn |> const in
               (* multiply  by the square root of the Hessian of the logp w.r.t. logits *)
               let logits_t_precond =
                 let sqrt_hessian =
@@ -425,6 +448,7 @@ module M = struct
               + maybe
                   use_dr
                   (f Float.(2. * reg) * einsum [ dr_t, "kij"; dr_t, "lij" ] "kl")
+              + (maybe use_ortho (f reg) * einsum [ wt_w_t, "kpij"; wt_w_t, "lpij" ] "kl")
             with
             | _ ->
               Stdio.print_endline "error in GGN!";

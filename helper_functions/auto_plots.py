@@ -592,14 +592,29 @@ def plot_svd_first_second(df_output_weights, df_ctxs, folder_path=None, hidden_d
     colors = cmap([0.2, 0.8])
     ax.plot(S_t[:,0], color=colors[0], label='First singular value')
     ax.plot(S_t[:,1], color=colors[1], label='Second singular value')
-    ax.set_xlabel('Timestep')
+    ax.set_xlabel('')
     ax.set_ylabel('Singular value')
+    ax.set_xticklabels([])
     ax.legend()
+    ax.set_xlim(0, len(S_t)-1)
 
-    # Overlay context transitions with transparency
-    contexts = df_ctxs.iloc[:,0].values.reshape(1, -1)
-    ax.imshow(contexts, extent=[0, len(contexts[0]), ax.get_ylim()[0], ax.get_ylim()[1]],
-              aspect='auto', cmap='viridis', alpha=0.2, zorder=0)
+    # add context bar below plot
+    divider = make_axes_locatable(ax)
+    cax = divider.append_axes("bottom", size="10%", pad=0.01)
+    contexts = df_ctxs.iloc[:,0].values
+    cax.imshow(contexts.reshape(1, -1), extent=[0, len(S_t), 0, 1], aspect='auto', cmap='viridis')
+    cax.set_yticks([])
+
+    context_changes = np.where(contexts[1:] != contexts[:-1])[0]
+    for change_idx in context_changes:
+        next_context = contexts[change_idx + 1]
+        color = plt.cm.viridis(next_context / contexts.max())
+        ax.axvline(x=change_idx, color=color, linestyle='--', linewidth=2.0)
+        cax.axvline(x=change_idx, color=color, linestyle='--', linewidth=2.0)
+
+    cax.set_xticks([0] + list(context_changes) + [len(S_t)-1])
+    cax.set_xticklabels([0] + list(context_changes) + [len(S_t)-1])
+    cax.set_xlabel('Timesteps')
 
     plt.tight_layout()
     if folder_path:
@@ -618,18 +633,114 @@ def plot_svd_ratio(df_output_weights, df_ctxs, folder_path=None, hidden_dim=64, 
 
     ratio = S_t[:,1] / S_t[:,0]
     ax2.plot(ratio, color=cmap(0.5))
-    ax2.set_xlabel('Timestep')
+    ax2.set_xlabel('')
     ax2.set_ylabel('Ratio λ₂/λ₁')
     ax2.set_title('Ratio of Second to First Singular Value')
+    ax2.set_xticklabels([])
+    ax2.set_xlim(0, len(ratio)-1)
 
-    # Overlay context transitions with transparency
-    contexts = df_ctxs.iloc[:,0].values.reshape(1, -1)
-    ax2.imshow(contexts, extent=[0, len(contexts[0]), ax2.get_ylim()[0], ax2.get_ylim()[1]],
-               aspect='auto', cmap='viridis', alpha=0.2, zorder=0)
+    # add context bar below plot
+    divider = make_axes_locatable(ax2)
+    cax = divider.append_axes("bottom", size="10%", pad=0.01)
+    contexts = df_ctxs.iloc[:,0].values
+    cax.imshow(contexts.reshape(1, -1), extent=[0, len(ratio), 0, 1], aspect='auto', cmap='viridis')
+    cax.set_yticks([])
+
+    context_changes = np.where(contexts[1:] != contexts[:-1])[0]
+    for change_idx in context_changes:
+        next_context = contexts[change_idx + 1]
+        color = plt.cm.viridis(next_context / contexts.max())
+        ax2.axvline(x=change_idx, color=color, linestyle='--', linewidth=2.0)
+        cax.axvline(x=change_idx, color=color, linestyle='--', linewidth=2.0)
+
+    cax.set_xticks([0] + list(context_changes) + [len(ratio)-1])
+    cax.set_xticklabels([0] + list(context_changes) + [len(ratio)-1])
+    cax.set_xlabel('Timesteps')
 
     plt.tight_layout()
     if folder_path:
         terminate_plt(folder_path, "svd_ratio_")
+    else:
+        plt.show()
+
+# plot readout weights heatmap
+def plot_readout_weights_heatmap(df_output_weights, df_ctxs, folder_path=None, component=0, hidden_dim=64, cmap=plt.cm.viridis):
+    weights = df_output_weights.values
+    weights = weights.reshape(-1, hidden_dim, 2)
+    contexts = df_ctxs.iloc[:,0].values
+
+    fig, ax = plt.subplots(figsize=(16, 6))
+
+    im = ax.imshow(weights[:, :, component].T, aspect='auto', cmap=cmap)
+    ax.set_title(f'{"X" if component == 0 else "Y"} Weights Over Time')
+    ax.set_ylabel('Hidden Units')
+    ax.set_xticklabels([])
+    plt.colorbar(im, ax=ax, label='Weight Value')
+
+    divider = make_axes_locatable(ax)
+    cax = divider.append_axes("bottom", size="10%", pad=0.05)
+    cax.imshow(contexts.reshape(1, -1), aspect='auto', cmap=cmap)
+    cax.set_yticks([])
+
+    context_changes = np.where(contexts[1:] != contexts[:-1])[0]
+    for change_idx in context_changes:
+        next_context = contexts[change_idx + 1]
+        color = cmap(next_context / contexts.max())
+        ax.axvline(x=change_idx, color=color, linestyle='--', linewidth=2.0)
+        cax.axvline(x=change_idx, color=color, linestyle='--', linewidth=2.0)
+
+    cax.set_xticks(context_changes)
+    cax.set_xticklabels(context_changes)
+    cax.set_xlabel('Timesteps')
+
+    plt.tight_layout()
+    if folder_path:
+        terminate_plt(folder_path, "readout_weights_heatmap_comp_"+str(component))
+    else:
+        plt.show()
+
+# plot cumulative changes in readout weights per unit
+def plot_readout_weight_changes(df_output_weights, df_ctxs, folder_path=None, component=0, hidden_dim=64, cmap=plt.cm.viridis):
+    weights = df_output_weights.values
+    weights = weights.reshape(-1, hidden_dim, 2)
+    contexts = df_ctxs.iloc[:,0].values
+
+    fig, ax = plt.subplots(figsize=(16, 6))
+
+    weight_changes = weights[:,:,component] - weights[0,:,component]
+
+    times = np.arange(0, weights.shape[0])
+    colors = cmap(np.linspace(0, 1, weights.shape[1]))
+    mean_color = cmap(0.4)
+
+    for unit in range(weights.shape[1]):
+        ax.plot(times, weight_changes[:,unit], color=colors[unit], alpha=0.3, linewidth=2.0)
+    ax.set_title(f'Cumulative Changes in {"X" if component == 0 else "Y"} Weights Per Unit')
+    ax.set_ylabel('Change from Initial Weight')
+    ax.set_xticklabels([])
+    ax.set_xlim(times.min(), times.max())
+    ax.plot(times, np.mean(weight_changes, axis=1), color=mean_color, linewidth=6, label='Mean Change')
+    ax.legend()
+
+    divider = make_axes_locatable(ax)
+    cax = divider.append_axes("bottom", size="10%", pad=0.05)
+    cax.imshow(contexts.reshape(1, -1), aspect='auto', cmap=cmap)
+    cax.set_yticks([])
+
+    context_changes = np.where(contexts[1:] != contexts[:-1])[0]
+    for change_idx in context_changes:
+        next_context = contexts[change_idx + 1]
+        color = cmap(next_context / contexts.max())
+        ax.axvline(x=change_idx, color=color, linestyle='--', linewidth=2.0)
+        cax.axvline(x=change_idx, color=color, linestyle='--', linewidth=2.0)
+
+    cax.set_xticks(context_changes)
+    cax.set_xticklabels(context_changes)
+    cax.set_xlabel('Timesteps')
+
+    plt.tight_layout()
+    if folder_path:
+        terminate_plt(folder_path, "readout_weights_cumchange_comp_"+str(component))
     else:
         plt.show()
 
@@ -838,6 +949,11 @@ def generate_weight_plots(args, dfs, path):
                                                type=name, batch=args.select_batch)
         plot_scatter_angular_diff_singlebatch(df_outboundaries, df_output_weights, path, hidden_dim=args.hidden_dim, 
                                               type=name, batch=args.select_batch)
+        
+    # generate weight plots for heatmap and cumulative changes
+    for component in [0, 1]:
+        plot_readout_weights_heatmap(df_output_weights, df_ctxs, path, component, args.hidden_dim, cmap=plt.cm.viridis)
+        plot_readout_weight_changes(df_output_weights, df_ctxs, path, component, args.hidden_dim, cmap=plt.cm.viridis)
 
 # creating dispatchers
 def create_plot_dispatcher():

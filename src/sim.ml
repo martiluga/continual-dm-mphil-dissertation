@@ -9,9 +9,7 @@ open Common
 
 let run_simulation () =
   let out_dir = Cmdargs.(in_dir "-o") in
-  let prms =
-    M.P.T.load ~device:base.device (in_dir (Printf.sprintf "trained_params.bin"))
-  in
+  let prms = M.P.T.load ~device:base.device (in_dir (Printf.sprintf "exit_params.bin")) in
   (* save an example run with coherent context switches so we can see how well
              the network learns within-episode as meta-training progresses *)
   let data =

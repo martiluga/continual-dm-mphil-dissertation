@@ -77,10 +77,11 @@ let rotation : C.BoilingFrog.rotation =
 
 let task : task =
   match task_flag with
-  | "unstructured" -> Unstructured { n_ctxs; stickiness; stay_at_least }
-  | "savings" -> Savings { n_cycles }
-  | "boilingfrog" -> BoilingFrog { angle_step; steps_max; transition; rotation }
-  | "recovery" -> Recovery { tev; tneg }
+  | "unstructured" -> Unstructured { n_ctxs; stickiness; stay_at_least; circle_dim }
+  | "savings" -> Savings { n_cycles; circle_dim }
+  | "boilingfrog" ->
+    BoilingFrog { angle_step; steps_max; transition; rotation; circle_dim }
+  | "recovery" -> Recovery { tev; tneg; circle_dim }
   | other ->
     failwith
       (Printf.sprintf
@@ -224,10 +225,14 @@ module M = struct
     let open Maths in
     (*extracts size of hidden state h*)
     let batch_size = List.hd_exn (shape state.Rnn.VanillaV5.h) in
-    let stimulus = data.stimuli |> at_time t ~shape:[ batch_size; 2 ] in
-    let channel = data.channels |> at_time t ~shape:[ batch_size; 2 ] in
-    let in_boundary = data.active_in_boundaries |> at_time t ~shape:[ batch_size; 2 ] in
-    let out_boundary = data.active_out_boundaries |> at_time t ~shape:[ batch_size; 2 ] in
+    let stimulus = data.stimuli |> at_time t ~shape:[ batch_size; circle_dim ] in
+    let channel = data.channels |> at_time t ~shape:[ batch_size; circle_dim ] in
+    let in_boundary =
+      data.active_in_boundaries |> at_time t ~shape:[ batch_size; circle_dim ]
+    in
+    let out_boundary =
+      data.active_out_boundaries |> at_time t ~shape:[ batch_size; circle_dim ]
+    in
     (* now modify label and stimulus accordingly *)
     (* ----------------- from here on starts the cued task logic ----------------- *)
     let ctx_now =
@@ -630,22 +635,22 @@ module M = struct
     in
     let out_boundaries =
       data.active_out_boundaries
-      |> Tensor.reshape ~shape:[ -1; 2 ]
+      |> Tensor.reshape ~shape:[ -1; circle_dim ]
       |> Tensor.to_bigarray ~kind:base.ba_kind
     in
     let in_boundaries =
       data.active_in_boundaries
-      |> Tensor.reshape ~shape:[ -1; 2 ]
+      |> Tensor.reshape ~shape:[ -1; circle_dim ]
       |> Tensor.to_bigarray ~kind:base.ba_kind
     in
     let stimuli =
       data.stimuli
-      |> Tensor.reshape ~shape:[ -1; 2 ]
+      |> Tensor.reshape ~shape:[ -1; circle_dim ]
       |> Tensor.to_bigarray ~kind:base.ba_kind
     in
     let channels =
       data.channels
-      |> Tensor.reshape ~shape:[ -1; 2 ]
+      |> Tensor.reshape ~shape:[ -1; circle_dim ]
       |> Tensor.to_bigarray ~kind:base.ba_kind
     in
     let accs = List.rev accs |> Array.of_list |> fun x -> Mat.(of_array x (-1) 1) in

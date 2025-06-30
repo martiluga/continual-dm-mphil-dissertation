@@ -182,6 +182,8 @@ def parse_duneproj_args(remaining_argv):
     parser.add_argument("--add_a_offset", dest="add_a_offset", action="store_true", help="Add offset if this flag is set.")
     parser.add_argument("--add_noise", dest="add_noise", action="store_true")
     parser.add_argument("--plastic_dim", type=int, required=False, default=32, help="Plastic dimensions for V2 of RNN.")
+    parser.add_argument("--circle_dim", type=int, required=False, default=2, help="Dimensions to sample data from.")
+    parser.add_argument("--out_dim", type=int, required=False, default=2, help="Output dimensions.")
     return parser.parse_args(remaining_argv)
 
 # parse arguments that we do not want to add to dune project run

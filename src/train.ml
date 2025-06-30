@@ -56,7 +56,7 @@ let optimise ~max_iter =
               ~batch_size
           in
           Owl.Dense.Matrix.Generic.save_txt ~out:(in_dir "ctxs_all") ctxs.ids;
-          Task.episodes ~ctxs batch_size
+          Task.episodes ~ctxs batch_size circle_dim
         in
         (* take one optimisation step with SOFO; this returns an updated optimiser state *)
         let loss, new_state = O.step ~config:(config k) ~state ~data ~args:() in
@@ -90,7 +90,7 @@ let optimise ~max_iter =
             let ctxs =
               M.sample_transition ~which:task ~coherence:`coherent ~t_max ~batch_size
             in
-            Task.episodes ~ctxs batch_size
+            Task.episodes ~ctxs batch_size circle_dim
           in
           Owl.Dense.Matrix.Generic.save_txt ~out:(in_dir "ctxs") data.ctxs.ids;
           let prms = M.P.map prms ~f:Maths.const in

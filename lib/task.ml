@@ -22,11 +22,11 @@ let rec draw ~n_ctxs ~rejecting:x =
   if Int.(y = x) then draw ~n_ctxs ~rejecting:x else y
 
 (*takes an argument s which is expected to be a list of integers*)
-let random_on_circle s =
+let random_on_circle s circle_dim =
   let s = Array.of_list s in
   (*each entry of s will be a vector of 2 dimensions, i.e., x and y coordinates in a circle; that is what we are doing with appending*)
   (*we are creating random (x,y) entries for the array*)
-  let dims = Array.append s [| 2 |] in
+  let dims = Array.append s [| circle_dim |] in
   let z = Arr.gaussian dims in
   (* rank = Array.length dims; last axis = rank - 1 *)
   let last_axis = Array.length dims - 1 in
@@ -38,7 +38,7 @@ let get_batch ~coherence =
   | `coherent -> 1
   | `random bs -> bs
 
-let get_boundaries ~boundary_sampling ~ref_boundaries n_ctxs =
+let get_boundaries ~boundary_sampling ~ref_boundaries circle_dim n_ctxs =
   let batch_size = (Arr.shape ref_boundaries).(0) in
   let out =
     match boundary_sampling with
@@ -47,7 +47,7 @@ let get_boundaries ~boundary_sampling ~ref_boundaries n_ctxs =
       Arr.copy ref_boundaries
     | `complex ->
       (* anything else: draw a fresh set *)
-      random_on_circle [ batch_size; n_ctxs ]
+      random_on_circle [ batch_size; n_ctxs ] circle_dim
   in
   out
 
@@ -59,6 +59,7 @@ module Context_transitions = struct
       { n_ctxs : int
       ; stickiness : float
       ; stay_at_least : int
+      ; circle_dim : int
       }
 
     (*batch size is a positional input, while others are labeled inputs*)
@@ -95,10 +96,12 @@ module Context_transitions = struct
             Owl.Dense.Matrix.Generic.set ctxs t i v
           done
         done;
-      let in_boundaries = random_on_circle [ batch_size; params.n_ctxs ] in
+      let in_boundaries =
+        random_on_circle [ batch_size; params.n_ctxs ] params.circle_dim
+      in
       let ref_boundaries = Arr.copy in_boundaries in
       let out_boundaries =
-        get_boundaries ~boundary_sampling ~ref_boundaries params.n_ctxs
+        get_boundaries ~boundary_sampling ~ref_boundaries params.circle_dim params.n_ctxs
       in
       let device = base.device in
       { coherence
@@ -113,7 +116,10 @@ module Context_transitions = struct
 
   (* classic savings paradigm: A -> B -> A *)
   module Savings = struct
-    type params = { n_cycles : int }
+    type params =
+      { n_cycles : int
+      ; circle_dim : int
+      }
 
     let n_ctxs = 2
 
@@ -136,9 +142,11 @@ module Context_transitions = struct
           Owl.Dense.Matrix.Generic.set ctxs t i c
         done
       done;
-      let in_boundaries = random_on_circle [ batch_size; n_ctxs ] in
+      let in_boundaries = random_on_circle [ batch_size; n_ctxs ] params.circle_dim in
       let ref_boundaries = Arr.copy in_boundaries in
-      let out_boundaries = get_boundaries ~boundary_sampling ~ref_boundaries n_ctxs in
+      let out_boundaries =
+        get_boundaries ~boundary_sampling ~ref_boundaries params.circle_dim n_ctxs
+      in
       let device = base.device in
       { coherence
       ; n_ctxs
@@ -165,6 +173,7 @@ module Context_transitions = struct
       ; steps_max : int (* defines length of the gradual transition *)
       ; transition : transition
       ; rotation : rotation
+      ; circle_dim : int
       }
 
     (* Generate a random float in 0 to 360 *)
@@ -185,7 +194,7 @@ module Context_transitions = struct
       let ctx_length = (t_max - params.steps_max) / 2 in
       let n_ctxs = params.steps_max + 1 in
       let create_boundaries (multiplier : int) =
-        let init_vector = random_on_circle [ batch_size ] in
+        let init_vector = random_on_circle [ batch_size ] params.circle_dim in
         let x = Arr.get_slice [ []; [ 0 ] ] init_vector in
         let y = Arr.get_slice [ []; [ 1 ] ] init_vector in
         let init_angle = Arr.(map2 Owl_maths.atan2 y x |> to_array) in
@@ -227,7 +236,9 @@ module Context_transitions = struct
         | Opposite -> create_boundaries (-1)
         (* rotate opposite to output boundaries *)
       in
-      let in_boundaries = get_boundaries ~boundary_sampling ~ref_boundaries n_ctxs in
+      let in_boundaries =
+        get_boundaries ~boundary_sampling ~ref_boundaries params.circle_dim n_ctxs
+      in
       let device = base.device in
       { coherence
       ; n_ctxs
@@ -247,6 +258,7 @@ module Context_transitions = struct
       { tev :
           int option (* if there is a tP_pos, then use that for evoked recovery timing *)
       ; tneg : int
+      ; circle_dim : int
       }
 
     let n_ctxs = 3 (* positive, negative and channel trials *)
@@ -283,9 +295,11 @@ module Context_transitions = struct
           Owl.Dense.Matrix.Generic.set ctxs t i c
         done
       done;
-      let in_boundaries = random_on_circle [ batch_size; n_ctxs ] in
+      let in_boundaries = random_on_circle [ batch_size; n_ctxs ] params.circle_dim in
       let ref_boundaries = Arr.copy in_boundaries in
-      let out_boundaries = get_boundaries ~boundary_sampling ~ref_boundaries n_ctxs in
+      let out_boundaries =
+        get_boundaries ~boundary_sampling ~ref_boundaries params.circle_dim n_ctxs
+      in
       let device = base.device in
       { coherence
       ; n_ctxs
@@ -310,19 +324,19 @@ type data =
   ; active_out_boundaries : Tensor.t
   }
 
-let episodes ~ctxs batch_size =
+let episodes ~ctxs batch_size circle_dim =
   let device = base.device in
   (* make sure that if ctxs are incoherent, then they match the provided batch_size *)
   assert (
     match ctxs.coherence with
     | `coherent -> true
     | `random bs -> bs = batch_size);
-  let stimuli = random_on_circle [ ctxs.t_max; batch_size ] in
-  let channels = random_on_circle [ ctxs.t_max; batch_size ] in
+  let stimuli = random_on_circle [ ctxs.t_max; batch_size ] circle_dim in
+  let channels = random_on_circle [ ctxs.t_max; batch_size ] circle_dim in
   let in_boundaries = Tensor.to_bigarray ~kind:base.ba_kind ctxs.in_boundaries in
   let out_boundaries = Tensor.to_bigarray ~kind:base.ba_kind ctxs.out_boundaries in
-  let active_in_boundaries = Arr.zeros [| ctxs.t_max; batch_size; 2 |] in
-  let active_out_boundaries = Arr.zeros [| ctxs.t_max; batch_size; 2 |] in
+  let active_in_boundaries = Arr.zeros [| ctxs.t_max; batch_size; circle_dim |] in
+  let active_out_boundaries = Arr.zeros [| ctxs.t_max; batch_size; circle_dim |] in
   (*set active boundaries*)
   for t = 0 to ctxs.t_max - 1 do
     for i = 0 to batch_size - 1 do

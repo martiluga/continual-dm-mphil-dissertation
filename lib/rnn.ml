@@ -1314,14 +1314,14 @@ module VanillaV5 = struct
     let init_state { batch_size } prms =
       let open Maths in
       let h = const (constant 0. [ batch_size; dim ]) in
-      let thalamus_output = const (constant 0. [ batch_size; plastic_dim ]) in
+      let thalamus_output = const (constant 0. [ batch_size; dim ]) in
       (* repeating output_weights_init for every batch entry *)
       let output_weights =
         einsum [ ones_bs batch_size, "m"; prms.output_weights_init, "ij" ] "mij"
       in
       { h; output_weights; thalamus_output }
 
-    let steps = List.range 0 10
+    let steps = List.range 0 5
     let dt_over_tau = 0.1
 
     let update
@@ -1343,16 +1343,17 @@ module VanillaV5 = struct
       (* slower timescales over which outputs are decoded *)
       let h =
         List.fold steps ~init:state.h ~f:(fun h _ ->
-          (f Float.(1. - dt_over_tau) * h)
-          + (f dt_over_tau
-             * (einsum [ ones_table, "m"; prms.bias, "i" ] "mi"
-                |> maybe_add
-                     (Some (nonlinearity ~non_linearity_fn h))
-                     prms.recurrent_weights
-                |> maybe_add (Some stimulus) prms.input_weights
-                (*|> maybe_add feedback prms.feedback_weights*)
-                (*|> maybe_add combined_feedback prms.feedback_weights)))*)
-                |> maybe_add (Some state.thalamus_output) state.output_weights)))
+          let rec_part =
+            (f Float.(1. - dt_over_tau) * h)
+            + (f dt_over_tau
+               * (einsum [ ones_table, "m"; prms.bias, "i" ] "mi"
+                  |> maybe_add
+                       (Some (nonlinearity ~non_linearity_fn h))
+                       prms.recurrent_weights
+                  |> maybe_add (Some stimulus) prms.input_weights))
+          in
+          (* direct addition of thalamus output, no weights *)
+          rec_part + state.thalamus_output)
       in
       (*let a = nonlinearity ~non_linearity_fn h in*)
       let a_wo_offset = nonlinearity ~non_linearity_fn h in
@@ -1395,16 +1396,12 @@ module VanillaV5 = struct
           let batch_size = List.hd_exn (Maths.shape baseline) in
           Maths.const (constant 0. [ batch_size; out_dim ])
       in
-      let basal_output =
-        einsum
-          [ dr, "mi" (* reward - baseline *); a, "mj"; prms.basal_weights, "jk" ]
-          "mk"
-      in
+      let basal_output = einsum [ dr, "mi"; a, "mj"; prms.basal_weights, "ji" ] "mi" in
       let l2 x = sum_dim ~keepdim:true ~dim:(Some [ 1 ]) (sqr x) in
       (*let dr = reward - baseline in*)
       (* from basal ganglia to thalamus *)
       let thalamus_output =
-        let raw = einsum [ basal_output, "mj"; state.output_weights, "ji" ] "mi" in
+        let raw = einsum [ basal_output, "mi"; state.output_weights, "mij" ] "mj" in
         let eps = f 1e-12 in
         let norm = sqrt (l2 raw + eps) in
         raw / norm
@@ -1472,10 +1469,10 @@ module VanillaV5 = struct
       ; basal_weights = Prms.free (gaussian ~sigma:0.01 [ dim; plastic_dim ])
       ; bias_baseline = Prms.free (constant 0.3 [ 1 ])
       ; weights_baseline = Prms.free (gaussian ~sigma:0. [ dim; 1 ])
-      ; err_bias_post = Prms.const (constant 1. [ dim ])
-      ; err_bias_pre = Prms.const (constant 1. [ plastic_dim ])
-      ; err_weights_pre = Prms.const (gaussian ~sigma:0. [ plastic_dim; plastic_dim ])
-      ; err_weights_post = Prms.const (gaussian ~sigma:0. [ plastic_dim; dim ])
+      ; err_bias_post = Prms.free (constant 1. [ dim ])
+      ; err_bias_pre = Prms.free (constant 1. [ plastic_dim ])
+      ; err_weights_pre = Prms.free (gaussian ~sigma:0. [ plastic_dim; plastic_dim ])
+      ; err_weights_post = Prms.free (gaussian ~sigma:0. [ plastic_dim; dim ])
       ; learning_rate = Prms.free (constant 0.001 [ 1 ])
       ; weight_decay = Prms.free (constant 3. [ 1 ])
       ; bias_a =

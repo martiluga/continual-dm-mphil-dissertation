@@ -2003,7 +2003,7 @@ module VanillaV7 = struct
       let gamma = sigmoid prms.weight_decay in
       let hebb =
         einsum
-          [ dr, "mj" (* vector-valued error *)
+          [ dr, "mi" (* vector-valued error *)
           ; output, "mj"
           ; a, "mk"
           ; post_learning_rates, "mj"

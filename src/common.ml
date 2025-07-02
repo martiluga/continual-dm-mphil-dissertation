@@ -615,7 +615,9 @@ module M = struct
                  ~shape:[ 1; -1 ])
           in
           let gamma = primal return.gamma in
+          (*Convenience.print [%message (Tensor.to_float0_exn gamma : float)];*)
           let lr = primal return.lr in
+          (*Convenience.print [%message (Tensor.to_float0_exn lr : float)];*)
           ( return.state
           , feedback
           , acc :: accs
@@ -700,10 +702,14 @@ module M = struct
     let gammas =
       List.rev gammas
       |> Tensor.concatenate ~dim:0
-      |> Tensor.to_bigarray ~kind:base.ba_kind
+      |> Tensor.to_float1_exn
+      |> fun arr -> Owl.Dense.Matrix.S.of_array arr 1 (Array.length arr)
     in
     let lrs =
-      List.rev lrs |> Tensor.concatenate ~dim:0 |> Tensor.to_bigarray ~kind:base.ba_kind
+      List.rev lrs
+      |> Tensor.concatenate ~dim:0
+      |> Tensor.to_float1_exn
+      |> fun arr -> Owl.Dense.Matrix.S.of_array arr 1 (Array.length arr)
     in
     ( accs
     , baselines

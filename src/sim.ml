@@ -6,6 +6,7 @@ open Args
 module A = Owl.Dense.Matrix.Generic
 module Sys = Stdlib.Sys
 open Common
+open Sofo
 
 let run_simulation () =
   let out_dir = Cmdargs.(in_dir "-o") in
@@ -52,4 +53,6 @@ let run_simulation () =
   Mat.(save_txt ~out:(out_dir "output_weights") output_weights);
   Mat.(save_txt ~out:(out_dir "a_ts") a_ts);
   Mat.(save_txt ~out:(out_dir "pre_learning_rates") pre_learning_rates);
-  Mat.(save_txt ~out:(out_dir "post_learning_rates") post_learning_rates)
+  Mat.(save_txt ~out:(out_dir "post_learning_rates") post_learning_rates);
+  Mat.(save_txt ~out:(out_dir "gammas") gammas);
+  Mat.(save_txt ~out:(out_dir "lrs") lrs)

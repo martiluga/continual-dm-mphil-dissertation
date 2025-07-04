@@ -2285,8 +2285,17 @@ module VanillaV8 = struct
       in
       let lr = prms.learning_rate in
       let pos = einsum [ lr, "a"; dr, "mi"; output, "mj"; a, "mk" ] "mkj" in
-      let y2 = output * output in
-      let neg = einsum [ lr, "a"; y2, "mj"; state.output_weights, "mkj" ] "mkj" in
+      (* Below is scalar Oja *)
+      (* let y2 = output * output in
+      let neg = einsum [ lr, "a"; y2, "mj"; state.output_weights, "mkj" ] "mkj" in*)
+      let yyT =
+        einsum [ output, "mi"; output, "mk" ] "mik"
+        (* y_i y_k *)
+      in
+      let neg =
+        einsum [ lr, "a"; yyT, "mik"; state.output_weights, "mjk" ] "mjk"
+        (* = lr * Σk y_i y_k W_kj *)
+      in
       let output_weights = state.output_weights + pos - neg in
       (*let output_weights =
       output_weights / sqrt (sum_dim ~dim:(Some [ 1 ]) ~keepdim:true (sqr output_weights))

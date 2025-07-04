@@ -155,13 +155,14 @@ let primal_detach (x, _) = Tensor.detach x
 let to_ba = Tensor.to_bigarray ~kind:base.ba_kind
 
 (* instantiate the RNN module *)
-module R = Rnn.VanillaV7.Make (struct
+module R = Rnn.VanillaV8.Make (struct
     let dim = dim
     let non_linearity_fn = non_linearity_fn
     let add_a_offset = add_a_offset
     let in_dim = in_dim
     let out_dim = out_dim
     let fb_dim = fb_dim
+    let plastic_dim = plastic_dim
   end)
 
 (* SOFO wrapper *)
@@ -223,7 +224,7 @@ module M = struct
     let open Task in
     let open Maths in
     (*extracts size of hidden state h*)
-    let batch_size = List.hd_exn (shape state.Rnn.VanillaV7.h) in
+    let batch_size = List.hd_exn (shape state.Rnn.VanillaV8.h) in
     let stimulus = data.stimuli |> at_time t ~shape:[ batch_size; circle_dim ] in
     let channel = data.channels |> at_time t ~shape:[ batch_size; circle_dim ] in
     let in_boundary =

@@ -155,14 +155,15 @@ let primal_detach (x, _) = Tensor.detach x
 let to_ba = Tensor.to_bigarray ~kind:base.ba_kind
 
 (* instantiate the RNN module *)
-module R = Rnn.VanillaV8.Make (struct
+module R = Rnn.CarThBa.Make (struct
     let dim = dim
     let non_linearity_fn = non_linearity_fn
     let add_a_offset = add_a_offset
     let in_dim = in_dim
     let out_dim = out_dim
     let fb_dim = fb_dim
-    let plastic_dim = plastic_dim
+    let basal_dim = 32
+    let th_dim = 8
   end)
 
 (* SOFO wrapper *)
@@ -224,7 +225,7 @@ module M = struct
     let open Task in
     let open Maths in
     (*extracts size of hidden state h*)
-    let batch_size = List.hd_exn (shape state.Rnn.VanillaV8.h) in
+    let batch_size = List.hd_exn (shape state.Rnn.CarThBa.h) in
     let stimulus = data.stimuli |> at_time t ~shape:[ batch_size; circle_dim ] in
     let channel = data.channels |> at_time t ~shape:[ batch_size; circle_dim ] in
     let in_boundary =
@@ -398,7 +399,7 @@ module M = struct
           let l2 x = f reg * sum_dim ~keepdim:true ~dim:(Some [ 1 ]) (sqr x) in
           let dr = Option.value_exn return.reward - return.baseline in
           (* === Orthonormal Regularization on Readout Weights === *)
-          let w = return.state.output_weights in
+          (*let w = return.state.weights_basal in
           (* wtw product *)
           let wt_w = einsum [ w, "mni"; w, "mnj" ] "mij" in
           let size = List.nth_exn (Tensor.shape (primal_detach wt_w)) 1 in
@@ -411,15 +412,15 @@ module M = struct
             let diff = wt_w - identity in
             f reg / f 2. * sum_dim ~keepdim:false ~dim:(Some [ 1; 2 ]) (sqr diff)
           in
-          let ortho_loss = ortho_vec |> unsqueeze ~dim:1 in
+          let ortho_loss = ortho_vec |> unsqueeze ~dim:1 in*)
           let loss =
             (* add the current cross-entropy loss to the loss accumulator *)
             loss
             + ((f 1. - const label) * logits)
             - log_sigmoid logits
             + l2 return.output
-            + maybe use_dr (l2 dr)
-            + maybe use_ortho ortho_loss
+            + maybe use_dr (f 10. * l2 dr)
+            (*+ maybe use_ortho ortho_loss*)
           in
           (*computes mean value of reward and extracts single scalar float from tensor*)
           let acc = Tensor.mean (primal_detach equivalence) |> Tensor.to_float0_exn in
@@ -436,7 +437,7 @@ module M = struct
               let logits_t = tangent logits |> Option.value_exn |> const in
               let output_t = tangent return.output |> Option.value_exn |> const in
               let dr_t = tangent dr |> Option.value_exn |> const in
-              let wt_w_t = tangent wt_w |> Option.value_exn |> const in
+              (*let wt_w_t = tangent wt_w |> Option.value_exn |> const in*)
               (* multiply  by the square root of the Hessian of the logp w.r.t. logits *)
               let logits_t_precond =
                 let sqrt_hessian =
@@ -454,7 +455,7 @@ module M = struct
               + maybe
                   use_dr
                   (f Float.(2. * reg) * einsum [ dr_t, "kij"; dr_t, "lij" ] "kl")
-              + (maybe use_ortho (f reg) * einsum [ wt_w_t, "kpij"; wt_w_t, "lpij" ] "kl")
+              (*+ (maybe use_ortho (f reg) * einsum [ wt_w_t, "kpij"; wt_w_t, "lpij" ] "kl")*)
             with
             | _ ->
               Stdio.print_endline "error in GGN!";
@@ -580,7 +581,7 @@ module M = struct
             primal
               (reshape
                  (slice
-                    return.state.output_weights
+                    return.state.weights_basal
                     ~dim:0
                     ~step:1
                     ~start:(Some 0)

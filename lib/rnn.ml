@@ -478,12 +478,13 @@ module VanillaV2 = struct
         let raw = einsum [ a, "mj"; state.output_weights, "mji" ] "mi" in
         let eps = f 1e-12 in
         let norm = sqrt (l2 raw + eps) in
-        raw / norm
+        sigmoid raw
       in
       (* apply learning rule to w_out *)
+      let critic_feat = Tensor.cat ~dim:1 [ primal a; primal output ] |> const in
       let baseline =
-        einsum [ ones_table, "m"; prms.bias_baseline, "i" ] "mi"
-        + einsum [ a, "mj"; prms.weights_baseline, "ji" ] "mi"
+        einsum [ critic_feat, "mj"; prms.weights_baseline, "ji" ] "mi"
+        + einsum [ ones_table, "m"; prms.bias_baseline, "i" ] "mi"
       in
       let reward, exp_reward, collateral_info = reward_fun output in
       (* choose type of dr *)
@@ -566,7 +567,7 @@ module VanillaV2 = struct
           (* made this initialisation match the rec one !*)
           (* initialisation set at this value *)
       ; bias_baseline = Prms.free (constant 0.3 [ 1 ])
-      ; weights_baseline = Prms.free (gaussian ~sigma:0. [ dim; 1 ])
+      ; weights_baseline = Prms.free (gaussian ~sigma:0. [ dim + out_dim; 1 ])
       ; err_bias_post = Prms.free (constant 1. [ plastic_dim ])
       ; err_bias_pre = Prms.free (constant 1. [ dim ])
       ; err_weights_pre = Prms.free (gaussian ~sigma:0. [ dim; dim ])
@@ -2558,7 +2559,7 @@ module CorThBa = struct
             | `baseline -> baseline
             | `expected -> Option.value_exn exp_reward
           in
-          a - to_sub
+          primal (a - to_sub) |> const
         | None ->
           let batch_size = List.hd_exn (Maths.shape baseline) in
           Maths.const (constant 0. [ batch_size; out_dim ])
@@ -2675,9 +2676,9 @@ module CorThBa = struct
       ; learning_rate_basal = Prms.free (constant 0.001 [ 1 ])
       ; learning_rate_cth = Prms.free (constant 0.001 [ 1 ])
       ; learning_rate_bth = Prms.free (constant 0.001 [ 1 ])
-      ; weight_decay_basal = Prms.free (constant 3. [ 1 ])
-      ; weight_decay_cth = Prms.free (constant 3. [ 1 ])
-      ; weight_decay_bth = Prms.free (constant 3. [ 1 ])
+      ; weight_decay_basal = Prms.const (constant 0.1 [ 1 ])
+      ; weight_decay_cth = Prms.const (constant 0.1 [ 1 ])
+      ; weight_decay_bth = Prms.const (constant 0.1 [ 1 ])
       ; bias_th
       ; bias_basal
       }

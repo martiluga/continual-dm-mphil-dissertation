@@ -155,15 +155,14 @@ let primal_detach (x, _) = Tensor.detach x
 let to_ba = Tensor.to_bigarray ~kind:base.ba_kind
 
 (* instantiate the RNN module *)
-module R = Rnn.CorThBa.Make (struct
+module R = Rnn.VanillaV2.Make (struct
     let dim = dim
     let non_linearity_fn = non_linearity_fn
     let add_a_offset = add_a_offset
     let in_dim = in_dim
     let out_dim = out_dim
     let fb_dim = fb_dim
-    let basal_dim = 32
-    let th_dim = 8
+    let plastic_dim = plastic_dim
   end)
 
 (* SOFO wrapper *)
@@ -225,7 +224,7 @@ module M = struct
     let open Task in
     let open Maths in
     (*extracts size of hidden state h*)
-    let batch_size = List.hd_exn (shape state.Rnn.CorThBa.h) in
+    let batch_size = List.hd_exn (shape state.Rnn.VanillaV2.h) in
     let stimulus = data.stimuli |> at_time t ~shape:[ batch_size; circle_dim ] in
     let channel = data.channels |> at_time t ~shape:[ batch_size; circle_dim ] in
     let in_boundary =
@@ -418,8 +417,8 @@ module M = struct
             loss
             + ((f 1. - const label) * logits)
             - log_sigmoid logits
-            + l2 return.output
-            + maybe use_dr (f 10. * l2 dr)
+            (*+ l2 return.output*)
+            + maybe use_dr (l2 dr)
             (*+ maybe use_ortho ortho_loss*)
           in
           (*computes mean value of reward and extracts single scalar float from tensor*)
@@ -451,7 +450,7 @@ module M = struct
               add both dependencies; the hessian wr to outputs is just the identity matrix *)
               ggn
               + einsum [ logits_t_precond, "kij"; logits_t_precond, "lij" ] "kl"
-              + (f Float.(2. * reg) * einsum [ output_t, "kij"; output_t, "lij" ] "kl")
+              (*+ (f Float.(2. * reg) * einsum [ output_t, "kij"; output_t, "lij" ] "kl")*)
               + maybe
                   use_dr
                   (f Float.(2. * reg) * einsum [ dr_t, "kij"; dr_t, "lij" ] "kl")
@@ -581,7 +580,7 @@ module M = struct
             primal
               (reshape
                  (slice
-                    return.state.weights_basal
+                    return.state.output_weights
                     ~dim:0
                     ~step:1
                     ~start:(Some 0)

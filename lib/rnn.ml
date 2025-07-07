@@ -2518,6 +2518,14 @@ module CorThBa = struct
       let open Maths in
       let batch_size = List.hd_exn (Maths.shape state.h) in
       let ones_table = ones_bs batch_size in
+      let combined_feedback : Maths.t option =
+        match feedback with
+        | None -> None
+        | Some fb ->
+          (* Tensor.cat from Torch: stack along the feature‐dim (dim=1) *)
+          let fb_and_po = Tensor.cat ~dim:1 [ primal fb; primal state.th ] in
+          Some (Maths.const fb_and_po)
+      in
       let h =
         List.fold steps ~init:state.h ~f:(fun h _ ->
           (f Float.(1. - dt_over_tau) * h)
@@ -2527,7 +2535,7 @@ module CorThBa = struct
                      (Some (nonlinearity ~non_linearity_fn h))
                      prms.recurrent_weights
                 |> maybe_add (Some stimulus) prms.input_weights
-                |> maybe_add (Some state.th) prms.feedback_weights)))
+                |> maybe_add combined_feedback prms.feedback_weights)))
       in
       let a = nonlinearity ~non_linearity_fn h in
       (* cortex --> output *)
@@ -2599,7 +2607,7 @@ module CorThBa = struct
         in
         let eps = f 1e-12 in
         let norm = sqrt (l2 raw + eps) in
-        raw / norm
+        sigmoid raw
       in
       (* update cth weights *)
       let weights_cth =
@@ -2669,16 +2677,16 @@ module CorThBa = struct
       ; weights_bth_init =
           Prms.free
             (gaussian ~sigma:Float.(1. / sqrt (of_int basal_dim)) [ basal_dim; th_dim ])
-      ; feedback_weights = Prms.free (gaussian ~sigma:0.01 [ th_dim; dim ])
-      ; fixed_readout_weights = Prms.free (gaussian ~sigma:z [ dim; out_dim ])
+      ; feedback_weights = Prms.free (gaussian ~sigma:0.01 [ th_dim + fb_dim; dim ])
+      ; fixed_readout_weights = Prms.free (gaussian ~sigma:1.0 [ dim; out_dim ])
       ; bias_baseline = Prms.free (constant 0.3 [ 1 ])
       ; weights_baseline = Prms.free (gaussian ~sigma:0. [ dim + out_dim; 1 ])
       ; learning_rate_basal = Prms.free (constant 0.001 [ 1 ])
       ; learning_rate_cth = Prms.free (constant 0.001 [ 1 ])
       ; learning_rate_bth = Prms.free (constant 0.001 [ 1 ])
-      ; weight_decay_basal = Prms.const (constant 0.1 [ 1 ])
-      ; weight_decay_cth = Prms.const (constant 0.1 [ 1 ])
-      ; weight_decay_bth = Prms.const (constant 0.1 [ 1 ])
+      ; weight_decay_basal = Prms.free (constant 3. [ 1 ])
+      ; weight_decay_cth = Prms.free (constant 3. [ 1 ])
+      ; weight_decay_bth = Prms.free (constant 3. [ 1 ])
       ; bias_th
       ; bias_basal
       }

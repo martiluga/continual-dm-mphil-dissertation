@@ -478,7 +478,7 @@ module VanillaV2 = struct
         let raw = einsum [ a, "mj"; state.output_weights, "mji" ] "mi" in
         let eps = f 1e-12 in
         let norm = sqrt (l2 raw + eps) in
-        sigmoid raw
+        raw / norm
       in
       (* apply learning rule to w_out *)
       let critic_feat = Tensor.cat ~dim:1 [ primal a; primal output ] |> const in

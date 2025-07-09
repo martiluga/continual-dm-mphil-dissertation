@@ -14,6 +14,7 @@ module Vanilla = struct
       ; input_weights : 'a
       ; feedback_weights : 'a
       ; output_weights_init : 'a
+      ; fixed_readout_weights : 'a
       ; bias_baseline : 'a
       ; weights_baseline : 'a
       ; err_weights_pre : 'a
@@ -174,7 +175,7 @@ module Vanilla = struct
       let a = nonlinearity ~non_linearity_fn h in
       (*let a_offset = einsum [ ones_bs, "m"; prms.bias_a, "i" ] "mi" in
       let a = if add_a_offset then a_wo_offset - a_offset else a_wo_offset in*)
-      let output_wo_noise = einsum [ a, "mj"; state.output_weights, "mji" ] "mi" in
+      let output_wo_noise = einsum [ a, "mj"; prms.fixed_readout_weights, "mji" ] "mi" in
       let output =
         if add_noise
         then output_wo_noise + (gaussian ~sigma:1.0 [ batch_size; out_dim ] |> const)
@@ -258,6 +259,7 @@ module Vanilla = struct
       ; recurrent_weights = Prms.free (gaussian ~sigma:Float.(0.4 * z) [ dim; dim ])
       ; input_weights = Prms.free (gaussian ~sigma:1.0 [ in_dim; dim ])
       ; output_weights_init = Prms.free (gaussian ~sigma:z [ dim; out_dim ])
+      ; fixed_readout_weights = Prms.free (gaussian ~sigma:z [ 256; dim; out_dim ])
       ; feedback_weights =
           Prms.free (gaussian ~sigma:0.01 [ fb_dim; dim ])
           (* TODO: potentially change baseline dimensions so they are equal to fb *)
@@ -273,6 +275,262 @@ module Vanilla = struct
           (*; bias_a =
           Prms.free (constant 0. [ 1 ])*)
           (*; weights_a = Prms.free (gaussian ~sigma:0. [ dim; 1 ])*)
+      }
+  end
+end
+
+module MGU2 = struct
+  include struct
+    type 'a t =
+      { bias : 'a
+      ; recurrent_weights : 'a (* U_h for candidate *)
+      ; input_weights : 'a (* W_x for candidate *)
+      ; feedback_weights : 'a
+      ; gate_recurrent_weights : 'a (* U_f for forget gate *)
+      ; output_weights_init : 'a
+      ; fixed_readout_weights : 'a
+      ; bias_baseline : 'a
+      ; weights_baseline : 'a
+      ; err_weights_pre : 'a
+      ; err_bias_pre : 'a
+      ; err_weights_post : 'a
+      ; err_bias_post : 'a
+      ; learning_rate : 'a
+      ; weight_decay : 'a
+      }
+    [@@deriving prms]
+  end
+
+  module P = Make (Prms.P)
+
+  type 'a state =
+    { h : 'a
+    ; output_weights : 'a
+    }
+
+  type init_info = { batch_size : int }
+
+  type 'a return =
+    { state : 'a state
+    ; output : 'a
+    ; reward : 'a option
+    ; exp_reward : 'a option
+    ; baseline : 'a
+    ; collateral_info : 'a * 'a * 'a
+    ; a_t : 'a
+    ; pre_learning_rates : 'a
+    ; post_learning_rates : 'a
+    ; gamma : 'a
+    ; lr : 'a
+    }
+
+  type feedback = Maths.t option
+  type stimulus = Maths.t
+
+  type non_linearity_fn =
+    [ `relu
+    | `tanh
+    ]
+
+  type dr_type =
+    [ `baseline
+    | `expected
+    ]
+
+  module Make (X : sig
+      val dim : int
+      val non_linearity_fn : non_linearity_fn
+      val add_a_offset : bool
+      val in_dim : int
+      val out_dim : int
+      val fb_dim : int
+    end) :
+    T
+    with type 'a state = 'a state
+     and type 'a return = 'a return
+     and type init_info = init_info
+     and type feedback = feedback
+     and type dr_type = dr_type
+     and type non_linearity_fn = non_linearity_fn
+     and type plastic = bool
+     and type stimulus = stimulus = struct
+    open X
+    module P = P
+
+    type nonrec 'a state = 'a state
+    type nonrec 'a return = 'a return
+    type nonrec init_info = init_info
+    type nonrec feedback = feedback
+    type nonrec dr_type = dr_type
+    type nonrec non_linearity_fn = non_linearity_fn
+    type nonrec plastic = bool
+    type nonrec stimulus = stimulus
+
+    let ones_bs_tbl = Hashtbl.create (module Int)
+
+    let ones_bs batch_size =
+      Hashtbl.find_or_add ones_bs_tbl batch_size ~default:(fun () ->
+        Maths.const
+          Tensor.(f 1. * ones ~device:base.device ~kind:base.kind [ batch_size ]))
+
+    let constant x dims = Tensor.(f x * ones ~device:base.device ~kind:base.kind dims)
+
+    let gaussian ~sigma dims =
+      Tensor.(f sigma * randn ~device:base.device ~kind:base.kind dims)
+
+    let uniform ~a ~b dims =
+      Tensor.(f a + (f Float.(b - a) * rand ~device:base.device ~kind:base.kind dims))
+
+    let nonlinearity ~non_linearity_fn x =
+      match non_linearity_fn with
+      | `relu -> Maths.relu x
+      | `tanh -> Maths.tanh x
+
+    let init_state { batch_size } prms =
+      let open Maths in
+      let h = const (constant 0. [ batch_size; dim ]) in
+      let output_weights =
+        einsum [ ones_bs batch_size, "m"; prms.output_weights_init, "ij" ] "mij"
+      in
+      { h; output_weights }
+
+    let init () =
+      let z = Float.(1. / sqrt (of_int dim)) in
+      let bias =
+        match non_linearity_fn with
+        | `relu -> Prms.free (uniform ~a:0. ~b:2. [ dim ])
+        | `tanh -> Prms.free (uniform ~a:(-0.1) ~b:0.1 [ dim ])
+      in
+      { bias
+      ; recurrent_weights = Prms.free (gaussian ~sigma:Float.(0.4 * z) [ dim; dim ])
+      ; input_weights = Prms.free (gaussian ~sigma:1.0 [ in_dim; dim ])
+      ; feedback_weights = Prms.free (gaussian ~sigma:0.01 [ fb_dim; dim ])
+      ; gate_recurrent_weights = Prms.free (gaussian ~sigma:Float.(0.4 * z) [ dim; dim ])
+      ; output_weights_init = Prms.free (gaussian ~sigma:z [ dim; out_dim ])
+      ; fixed_readout_weights = Prms.free (gaussian ~sigma:z [ 256; dim; out_dim ])
+      ; bias_baseline = Prms.free (constant 0.3 [ 1 ])
+      ; weights_baseline = Prms.free (gaussian ~sigma:0. [ dim; 1 ])
+      ; err_bias_pre = Prms.const (constant 1. [ dim ])
+      ; err_weights_pre = Prms.const (gaussian ~sigma:0. [ dim; dim ])
+      ; err_bias_post = Prms.const (constant 1. [ out_dim ])
+      ; err_weights_post = Prms.const (gaussian ~sigma:0. [ dim; out_dim ])
+      ; learning_rate = Prms.free (constant 0.001 [ 1 ])
+      ; weight_decay = Prms.free (constant 3. [ 1 ])
+      }
+
+    let steps = List.range 0 5
+    let dt_over_tau = 0.1
+
+    let maybe_add m w u =
+      let open Maths in
+      match m with
+      | None -> u
+      (* extracts value stored inside Some and adds it to u *)
+      | Some a -> u + (a *@ w)
+
+    let update
+          ~(prms : P.M.t)
+          ~(feedback : feedback)
+          ~stimulus
+          ~reward_fun
+          ~(dr_type : dr_type)
+          ~(plastic : bool)
+          ~(add_noise : bool)
+          state
+      =
+      let open Maths in
+      let batch_size = List.hd_exn (Maths.shape state.h) in
+      let ones_bs = ones_bs batch_size in
+      let h_prev = state.h in
+      (* forget gate *)
+      let f_t =
+        einsum [ h_prev, "mj"; prms.gate_recurrent_weights, "jk" ] "mk" |> sigmoid
+      in
+      (* Euler integration of MGU2 dynamics *)
+      let h =
+        List.fold steps ~init:h_prev ~f:(fun prev_h _ ->
+          let gated_prev = Maths.(f_t * prev_h) in
+          let candidate =
+            einsum [ stimulus, "mj"; prms.input_weights, "ji" ] "mi"
+            + einsum [ gated_prev, "mj"; prms.recurrent_weights, "ji" ] "mi"
+            |> maybe_add feedback prms.feedback_weights
+            |> nonlinearity ~non_linearity_fn
+          in
+          Maths.(
+            (f Float.(1. - dt_over_tau) * prev_h)
+            + (f Float.(dt_over_tau)
+               * (((f Float.(1.) - f_t) * prev_h) + (f_t * candidate)))))
+      in
+      let a = nonlinearity ~non_linearity_fn h in
+      let output_wo_noise = einsum [ a, "mj"; state.output_weights, "mji" ] "mi" in
+      let output =
+        if add_noise
+        then output_wo_noise + (gaussian ~sigma:1.0 [ batch_size; out_dim ] |> const)
+        else output_wo_noise
+      in
+      (* apply learning rule to w_out *)
+      let baseline =
+        einsum [ ones_bs, "m"; prms.bias_baseline, "i" ] "mi"
+        + einsum [ a, "mj"; prms.weights_baseline, "ji" ] "mi"
+      in
+      let reward, exp_reward, collateral_info = reward_fun output in
+      (* choose type of dr *)
+      let dr =
+        match reward with
+        | Some a ->
+          let to_sub =
+            match dr_type with
+            | `baseline -> baseline
+            | `expected ->
+              (* exp_reward is a Maths.t option, so unwrap it *)
+              Option.value_exn exp_reward
+          in
+          (* now subtract: dr = reward – to_sub *)
+          a - to_sub
+        | None ->
+          let batch_size = List.hd_exn (Maths.shape baseline) in
+          Maths.const (constant 0. [ batch_size; out_dim ])
+      in
+      (*let dr = reward - baseline in*)
+      let pre_learning_rates =
+        let b = einsum [ ones_bs, "m"; prms.err_bias_pre, "i" ] "mi" in
+        sigmoid (b + (a *@ prms.err_weights_pre))
+      in
+      let post_learning_rates =
+        let b = einsum [ ones_bs, "m"; prms.err_bias_post, "i" ] "mi" in
+        sigmoid (b + (a *@ prms.err_weights_post))
+      in
+      let gamma = sigmoid prms.weight_decay in
+      let output_weights =
+        if plastic
+        then
+          einsum [ gamma, "a"; state.output_weights, "mkj" ] "mkj"
+          + einsum
+              [ dr, "mi" (* reward - baseline *)
+              ; output, "mj" (* post-synaptic activity *)
+              ; a, "mk" (* pre-synaptic activity *)
+              ; post_learning_rates, "mj" (* post-synaptic learning rates *)
+              ; pre_learning_rates, "mk" (* pre-synaptic learning rates *)
+              ; prms.learning_rate, "a" (* overall learning rate *)
+              ]
+              "mkj"
+        else state.output_weights
+      in
+      let lr = prms.learning_rate in
+      (*let output_weights =
+      output_weights / sqrt (sum_dim ~dim:(Some [ 1 ]) ~keepdim:true (sqr output_weights))
+      in*)
+      { state = { h; output_weights }
+      ; output
+      ; reward
+      ; exp_reward
+      ; baseline
+      ; collateral_info
+      ; a_t = a
+      ; pre_learning_rates
+      ; post_learning_rates
+      ; gamma
+      ; lr
       }
   end
 end

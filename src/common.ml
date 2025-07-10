@@ -162,7 +162,6 @@ module R = Rnn.Vanilla.Make (struct
     let in_dim = in_dim
     let out_dim = out_dim
     let fb_dim = fb_dim
-    let fb_dim = fb_dim
     let plastic_dim = plastic_dim
     let random_input_weights = random_input_weights
     let random_rec_weights = random_rec_weights

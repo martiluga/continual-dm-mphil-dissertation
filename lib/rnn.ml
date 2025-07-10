@@ -5,6 +5,7 @@ open Typ
 module Arr = Owl.Dense.Ndarray.S
 module Mat = Owl.Dense.Matrix.S
 include Rnn_typ
+open Sofo
 
 module Vanilla = struct
   include struct
@@ -73,6 +74,15 @@ module Vanilla = struct
       val in_dim : int
       val out_dim : int
       val fb_dim : int
+      val plastic_dim : int
+      val random_input_weights : bool
+      val random_rec_weights : bool
+      val random_fb_weights : bool
+      val random_bias : bool
+      val use_fb : bool
+      val use_stim : bool
+      val use_rec : bool
+      val use_bias : bool
     end) :
     T
     with type 'a state = 'a state
@@ -163,19 +173,33 @@ module Vanilla = struct
       (* slower timescales over which outputs are decoded *)
       let h =
         List.fold steps ~init:state.h ~f:(fun h _ ->
-          (f Float.(1. - dt_over_tau) * h)
-          + (f dt_over_tau
-             * (einsum [ ones_bs, "m"; prms.bias, "i" ] "mi"
-                |> maybe_add
-                     (Some (nonlinearity ~non_linearity_fn h))
-                     prms.recurrent_weights
-                |> maybe_add (Some stimulus) prms.input_weights
-                |> maybe_add feedback prms.feedback_weights)))
+          (* — build each term as an option — *)
+          let bias_base =
+            if use_bias
+            then einsum [ ones_bs, "m"; prms.bias, "i" ] "mi"
+            else
+              Tensor.zeros_like (primal (einsum [ ones_bs, "m"; prms.bias, "i" ] "mi"))
+              |> const
+          in
+          let rec_opt =
+            if use_rec then Some (nonlinearity ~non_linearity_fn h) else None
+          in
+          let stim_opt = if use_stim then Some stimulus else None in
+          let fb_opt = if use_fb then feedback else None in
+          (* — build the driven input by threading through maybe_add — *)
+          let drive =
+            bias_base
+            |> maybe_add rec_opt prms.recurrent_weights
+            |> maybe_add stim_opt prms.input_weights
+            |> maybe_add fb_opt prms.feedback_weights
+          in
+          (* — leaky‐integrator update — *)
+          (f Float.(1. -. dt_over_tau) * h) + (f dt_over_tau * drive))
       in
       let a = nonlinearity ~non_linearity_fn h in
       (*let a_offset = einsum [ ones_bs, "m"; prms.bias_a, "i" ] "mi" in
       let a = if add_a_offset then a_wo_offset - a_offset else a_wo_offset in*)
-      let output_wo_noise = einsum [ a, "mj"; prms.fixed_readout_weights, "mji" ] "mi" in
+      let output_wo_noise = einsum [ a, "mj"; state.output_weights, "mji" ] "mi" in
       let output =
         if add_noise
         then output_wo_noise + (gaussian ~sigma:1.0 [ batch_size; out_dim ] |> const)
@@ -251,18 +275,33 @@ module Vanilla = struct
       let z = Float.(1. / sqrt (of_int dim)) in
       let bias =
         match (non_linearity_fn : non_linearity_fn) with
-        | `relu -> Prms.free (uniform ~a:0. ~b:2. [ dim ])
-        | `tanh -> Prms.free (uniform ~a:(-0.1) ~b:0.1 [ dim ])
-        (* to break symmetry *)
+        | `relu ->
+          let value = uniform ~a:0. ~b:2. [ dim ] in
+          if random_bias then Prms.free value else Prms.const value
+        | `tanh ->
+          let value = uniform ~a:(-0.1) ~b:0.1 [ dim ] in
+          if random_bias then Prms.free value else Prms.const value
+      in
+      (* to break symmetry *)
+      let recurrent_weights =
+        let value = gaussian ~sigma:Float.(0.4 *. z) [ dim; dim ] in
+        if random_rec_weights then Prms.free value else Prms.const value
+      in
+      let input_weights =
+        let value = gaussian ~sigma:1.0 [ in_dim; dim ] in
+        if random_input_weights then Prms.free value else Prms.const value
+      in
+      let feedback_weights =
+        let value = gaussian ~sigma:0.01 [ fb_dim; dim ] in
+        if random_fb_weights then Prms.free value else Prms.const value
       in
       { bias
-      ; recurrent_weights = Prms.free (gaussian ~sigma:Float.(0.4 * z) [ dim; dim ])
-      ; input_weights = Prms.free (gaussian ~sigma:1.0 [ in_dim; dim ])
+      ; recurrent_weights
+      ; input_weights
       ; output_weights_init = Prms.free (gaussian ~sigma:z [ dim; out_dim ])
-      ; fixed_readout_weights = Prms.free (gaussian ~sigma:z [ 256; dim; out_dim ])
-      ; feedback_weights =
-          Prms.free (gaussian ~sigma:0.01 [ fb_dim; dim ])
-          (* TODO: potentially change baseline dimensions so they are equal to fb *)
+      ; fixed_readout_weights =
+          Prms.free (gaussian ~sigma:z [ plastic_dim; dim; out_dim ])
+      ; feedback_weights
       ; bias_baseline = Prms.free (constant 0.3 [ 1 ])
       ; weights_baseline = Prms.free (gaussian ~sigma:0. [ dim; 1 ])
       ; err_bias_post = Prms.const (constant 1. [ out_dim ])
@@ -462,7 +501,7 @@ module MGU2 = struct
                * (((f Float.(1.) - f_t) * prev_h) + (f_t * candidate)))))
       in
       let a = nonlinearity ~non_linearity_fn h in
-      let output_wo_noise = einsum [ a, "mj"; state.output_weights, "mji" ] "mi" in
+      let output_wo_noise = einsum [ a, "mj"; prms.fixed_readout_weights, "mji" ] "mi" in
       let output =
         if add_noise
         then output_wo_noise + (gaussian ~sigma:1.0 [ batch_size; out_dim ] |> const)
@@ -2544,9 +2583,6 @@ module VanillaV8 = struct
       in
       let lr = prms.learning_rate in
       let pos = einsum [ lr, "a"; dr, "mi"; output, "mj"; a, "mk" ] "mkj" in
-      (* Below is scalar Oja *)
-      (* let y2 = output * output in
-      let neg = einsum [ lr, "a"; y2, "mj"; state.output_weights, "mkj" ] "mkj" in*)
       let yyT =
         einsum [ output, "mi"; output, "mk" ] "mik"
         (* y_i y_k *)
@@ -2556,10 +2592,6 @@ module VanillaV8 = struct
         (* = lr * Σk y_i y_k W_kj *)
       in
       let output_weights = state.output_weights + pos - neg in
-      (*let output_weights =
-      output_weights / sqrt (sum_dim ~dim:(Some [ 1 ]) ~keepdim:true (sqr output_weights))
-      in*)
-      (* below is NOT RELEVANT -- just for avoiding errors *)
       let pre_learning_rates =
         let b = einsum [ ones_bs, "m"; prms.err_bias_pre, "i" ] "mi" in
         sigmoid (b + (a *@ prms.err_weights_pre))

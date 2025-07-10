@@ -37,3 +37,11 @@ val add_a_offset : bool
 val add_noise : bool
 val plastic_dim : int
 val circle_dim : int
+val random_input_weights : bool
+val random_rec_weights : bool
+val random_fb_weights : bool
+val random_bias : bool
+val use_fb : bool
+val use_stim : bool
+val use_rec : bool
+val use_bias : bool

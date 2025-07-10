@@ -172,7 +172,7 @@ def parse_duneproj_args(remaining_argv):
     parser.add_argument("--feedback_flag", required=False, default='r_one_hot', help="Feedback can be either r, dr, ur, r_one_hot or udr. Default is r.")
     parser.add_argument("--fb_dim", required=False, default=2, help="Feedback dimensions. Default is 1.")
     parser.add_argument("--dr_flag", required=False, default='baseline', help="Type of dr to be computed: options are baseline or expected.")
-    parser.add_argument("--non_linearity_flag", required=False, default='relu', help="Type of non-linearity to be computed: it can be either relu or tanh, with relu as default.")
+    parser.add_argument("--non_linearity_flag", required=False, default='tanh', help="Type of non-linearity to be computed: it can be either relu or tanh, with relu as default.")
     parser.add_argument("--n_cycles", type=int, required=False, default=None, help="Number of cycles to repeat savings.")
     parser.add_argument("--add_channel", action="store_true", help="If provided, feed channels to input.")
     parser.add_argument("--no_plastic", dest="no_plastic", action="store_true")

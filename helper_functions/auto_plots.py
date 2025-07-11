@@ -971,7 +971,7 @@ def create_plot_dispatcher():
             plot_polar_hist_angle_diff(dfs['stimuli'], dfs['outputs'], dfs['timesteps'], folder_path=path),
             plot_cosine_similarity(dfs['stimuli'], dfs['outputs'], folder_path=path),
             plot_angular_error(dfs['stimuli'], dfs['outputs'], folder_path=path),
-            plot_vector_field(dfs['stimuli'], dfs['outputs'], folder_path=path)
+            plot_vector_field(dfs['stimuli'], dfs['outputs'], folder_path=path, timesteps=dfs['timesteps'])
         ],
 
         'weights': lambda args, dfs, path: generate_weight_plots(args, dfs, path),

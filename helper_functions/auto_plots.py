@@ -833,7 +833,7 @@ def plot_circular_rightvectors_singlebatch(df_output_weights, folder_path, hidde
 # plot the boundary vectors along circumference to compare against right singular vectors
 def plot_boundaries_singlebatch(df_outboundaries, folder_path, batch_size=256, batch=0, cmap=plt.cm.viridis):
     outb_array = (df_outboundaries.to_numpy().reshape(-1, batch_size, 2))
-    unique_vectors = np.unique(outb_array[:,0,:], axis=0)
+    unique_vectors = np.unique(outb_array[:,batch,:], axis=0)
     fig, ax = plt.subplots(figsize=(8, 6))
     circle = plt.Circle((0, 0), 1, fill=False, color='gray', linestyle='--')
     ax.add_artist(circle)

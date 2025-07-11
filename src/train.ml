@@ -43,6 +43,7 @@ let optimise ~max_iter =
   in
   (* generate task data for the whole batch *)
   let rec loop ~k ~skipped ~prev_state ~state =
+    Convenience.print [%message (use_fb : bool)];
     Stdlib.Gc.full_major ();
     let prev_state, state, skipped =
       try

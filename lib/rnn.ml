@@ -277,23 +277,23 @@ module Vanilla = struct
         match (non_linearity_fn : non_linearity_fn) with
         | `relu ->
           let value = uniform ~a:0. ~b:2. [ dim ] in
-          if random_bias then Prms.free value else Prms.const value
+          if random_bias then Prms.const value else Prms.free value
         | `tanh ->
           let value = uniform ~a:(-0.1) ~b:0.1 [ dim ] in
-          if random_bias then Prms.free value else Prms.const value
+          if random_bias then Prms.const value else Prms.free value
       in
       (* to break symmetry *)
       let recurrent_weights =
         let value = gaussian ~sigma:Float.(0.4 *. z) [ dim; dim ] in
-        if random_rec_weights then Prms.free value else Prms.const value
+        if random_rec_weights then Prms.const value else Prms.free value
       in
       let input_weights =
         let value = gaussian ~sigma:1.0 [ in_dim; dim ] in
-        if random_input_weights then Prms.free value else Prms.const value
+        if random_input_weights then Prms.const value else Prms.free value
       in
       let feedback_weights =
         let value = gaussian ~sigma:0.01 [ fb_dim; dim ] in
-        if random_fb_weights then Prms.free value else Prms.const value
+        if random_fb_weights then Prms.const value else Prms.free value
       in
       { bias
       ; recurrent_weights

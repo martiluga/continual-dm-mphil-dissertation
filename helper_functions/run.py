@@ -23,9 +23,8 @@ def build_dune_args_cmd(args: Union[Namespace, dict]):
         if arg_val is None:
             continue
         if isinstance(arg_val, bool):
-            if arg_val:
-                add_args.append(f"-{arg_name}")
-                add_args.append("true" if arg_val else "false")
+            add_args.append(f"-{arg_name}")
+            add_args.append("true" if arg_val else "false")
             continue
         add_args.append(f'-{arg_name}')
         add_args.append(str(arg_val))
@@ -187,10 +186,10 @@ def parse_duneproj_args(remaining_argv):
     parser.add_argument("--random_rec_weights", dest="random_rec_weights", action="store_true", help="random_rec_weights if this flag is set.")
     parser.add_argument("--random_fb_weights", dest="random_fb_weights", action="store_true", help="random_fb_weights if this flag is set.")
     parser.add_argument("--random_bias", dest="random_bias", action="store_true", help="random_bias if this flag is set.")
-    parser.add_argument("--use_fb", dest="use_fb", default=True, action="store_true", help="use_fb if this flag is set.")
-    parser.add_argument("--use_stim", dest="use_stim", default=True, action="store_true", help="use_stim if this flag is set.")
-    parser.add_argument("--use_rec", dest="use_rec", default=True, action="store_true", help="use_rec if this flag is set.")
-    parser.add_argument("--use_bias", dest="use_bias", default=True, action="store_true", help="use_bias if this flag is set.")
+    parser.add_argument("--no_fb", dest="use_fb", action="store_false", help="use_fb if this flag is set.")
+    parser.add_argument("--no_stim", dest="use_stim", action="store_false", help="use_stim if this flag is set.")
+    parser.add_argument("--no_rec", dest="use_rec", action="store_false", help="use_rec if this flag is set.")
+    parser.add_argument("--no_bias", dest="use_bias", action="store_false", help="use_bias if this flag is set.")
     return parser.parse_args(remaining_argv)
 
 # parse arguments that we do not want to add to dune project run

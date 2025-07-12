@@ -833,7 +833,7 @@ def plot_circular_rightvectors_singlebatch(df_output_weights, folder_path, hidde
 # plot the boundary vectors along circumference to compare against right singular vectors
 def plot_boundaries_singlebatch(df_outboundaries, folder_path, batch_size=256, batch=0, cmap=plt.cm.viridis):
     outb_array = (df_outboundaries.to_numpy().reshape(-1, batch_size, 2))
-    unique_vectors = np.unique(outb_array[:,0,:], axis=0)
+    unique_vectors = np.unique(outb_array[:,batch,:], axis=0)
     fig, ax = plt.subplots(figsize=(8, 6))
     circle = plt.Circle((0, 0), 1, fill=False, color='gray', linestyle='--')
     ax.add_artist(circle)
@@ -933,6 +933,7 @@ def load_datasets(args):
 def generate_weight_plots(args, dfs, path):
     df_output_weights = dfs.get('output_weights')
     df_outboundaries = dfs.get('active_out_boundaries')
+    df_inboundaries = dfs.get('active_in_boundaries')
     df_ctxs = dfs.get('ctxs')
     df_outputs = dfs.get('outputs')
 
@@ -942,6 +943,7 @@ def generate_weight_plots(args, dfs, path):
     plot_svd_first_second(df_output_weights, df_ctxs, path, args.hidden_dim,)
     plot_svd_ratio(df_output_weights, df_ctxs, path, args.hidden_dim,)
     plot_cosine_similarity(df_outputs, df_outboundaries, path, name='outb_out_')
+    plot_cosine_similarity(df_outputs, df_inboundaries, path, name='inb_out_')
     plot_boundaries_singlebatch(df_outboundaries, path, batch_size=args.batch_size, batch=args.select_batch)
 
     for name in ['First', 'Second']:
@@ -971,7 +973,7 @@ def create_plot_dispatcher():
             plot_polar_hist_angle_diff(dfs['stimuli'], dfs['outputs'], dfs['timesteps'], folder_path=path),
             plot_cosine_similarity(dfs['stimuli'], dfs['outputs'], folder_path=path),
             plot_angular_error(dfs['stimuli'], dfs['outputs'], folder_path=path),
-            plot_vector_field(dfs['stimuli'], dfs['outputs'], folder_path=path)
+            plot_vector_field(dfs['stimuli'], dfs['outputs'], folder_path=path, timesteps=dfs['timesteps'])
         ],
 
         'weights': lambda args, dfs, path: generate_weight_plots(args, dfs, path),

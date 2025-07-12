@@ -36,7 +36,8 @@ type feedback_type =
   ]
 
 type loss_type =
-  [ `logits_output (* this is the default version *)
+  [ `logits
+  | `logits_output (* this is the default version *)
   | `logits_output_dr
   | `logits_output_ortho
   | `logits_output_dr_ortho
@@ -140,6 +141,7 @@ let non_linearity_fn =
 
 let loss_type =
   match loss_flag with
+  | "logits" -> `logits
   | "logits_output" -> `logits_output
   | "logits_output_dr" -> `logits_output_dr
   | "logits_output_ortho" -> `logits_output_ortho
@@ -395,12 +397,13 @@ module M = struct
           in
           (* collateral info contained movement and logits *)
           let _, logits, equivalence = return.collateral_info in
-          let use_dr, use_ortho =
+          let use_output, use_dr, use_ortho =
             match loss_type with
-            | `logits_output -> false, false
-            | `logits_output_dr -> true, false
-            | `logits_output_ortho -> false, true
-            | `logits_output_dr_ortho -> true, true
+            | `logits -> false, false, false
+            | `logits_output -> true, false, false
+            | `logits_output_dr -> true, true, false
+            | `logits_output_ortho -> true, false, true
+            | `logits_output_dr_ortho -> true, true, true
           in
           let maybe flag term = if flag then term else f 0. in
           let l2 x = f reg * sum_dim ~keepdim:true ~dim:(Some [ 1 ]) (sqr x) in
@@ -425,7 +428,7 @@ module M = struct
             loss
             + ((f 1. - const label) * logits)
             - log_sigmoid logits
-            + l2 return.output
+            + maybe use_output (l2 return.output)
             + maybe use_dr (l2 dr)
             (*+ maybe use_ortho ortho_loss*)
           in
@@ -458,7 +461,9 @@ module M = struct
               add both dependencies; the hessian wr to outputs is just the identity matrix *)
               ggn
               + einsum [ logits_t_precond, "kij"; logits_t_precond, "lij" ] "kl"
-              + (f Float.(2. * reg) * einsum [ output_t, "kij"; output_t, "lij" ] "kl")
+              + maybe
+                  use_output
+                  (f Float.(2. * reg) * einsum [ output_t, "kij"; output_t, "lij" ] "kl")
               + maybe
                   use_dr
                   (f Float.(2. * reg) * einsum [ dr_t, "kij"; dr_t, "lij" ] "kl")

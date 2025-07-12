@@ -933,6 +933,7 @@ def load_datasets(args):
 def generate_weight_plots(args, dfs, path):
     df_output_weights = dfs.get('output_weights')
     df_outboundaries = dfs.get('active_out_boundaries')
+    df_inboundaries = dfs.get('active_in_boundaries')
     df_ctxs = dfs.get('ctxs')
     df_outputs = dfs.get('outputs')
 
@@ -942,6 +943,7 @@ def generate_weight_plots(args, dfs, path):
     plot_svd_first_second(df_output_weights, df_ctxs, path, args.hidden_dim,)
     plot_svd_ratio(df_output_weights, df_ctxs, path, args.hidden_dim,)
     plot_cosine_similarity(df_outputs, df_outboundaries, path, name='outb_out_')
+    plot_cosine_similarity(df_outputs, df_inboundaries, path, name='inb_out_')
     plot_boundaries_singlebatch(df_outboundaries, path, batch_size=args.batch_size, batch=args.select_batch)
 
     for name in ['First', 'Second']:

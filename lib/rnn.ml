@@ -48,6 +48,9 @@ module Vanilla = struct
     ; a_t : 'a
     ; pre_learning_rates : 'a
     ; post_learning_rates : 'a
+    ; rec_weights : 'a
+    ; fb_weights : 'a
+    ; in_weights : 'a
     ; gamma : 'a
     ; lr : 'a
     }
@@ -251,6 +254,9 @@ module Vanilla = struct
         else state.output_weights
       in
       let lr = prms.learning_rate in
+      let rec_weights = prms.recurrent_weights in
+      let fb_weights = prms.feedback_weights in
+      let in_weights = prms.input_weights in
       (*let output_weights =
       output_weights / sqrt (sum_dim ~dim:(Some [ 1 ]) ~keepdim:true (sqr output_weights))
       in*)
@@ -263,6 +269,9 @@ module Vanilla = struct
       ; a_t = a
       ; pre_learning_rates
       ; post_learning_rates
+      ; rec_weights
+      ; fb_weights
+      ; in_weights
       ; gamma
       ; lr
       }

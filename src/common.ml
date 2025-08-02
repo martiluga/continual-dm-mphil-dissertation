@@ -513,6 +513,9 @@ module M = struct
         , exp_rewards
         , rewards
         , output_weights
+        , rec_weights
+        , fb_weights
+        , in_weights
         , a_ts
         , pre_learning_rates
         , post_learning_rates
@@ -521,7 +524,7 @@ module M = struct
       =
       List.fold
         times
-        ~init:(state, None, [], [], [], [], [], [], [], [], [], [], [], [], [])
+        ~init:(state, None, [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [])
         ~f:
           (fun
             ( state
@@ -534,6 +537,9 @@ module M = struct
             , exp_rewards
             , rewards
             , output_weights
+            , rec_weights
+            , fb_weights
+            , in_weights
             , a_ts
             , pre_learning_rates
             , post_learning_rates
@@ -586,7 +592,12 @@ module M = struct
           let act =
             primal
               (reshape
-                 (slice return.state.h ~dim:0 ~step:1 ~start:(Some 0) ~end_:(Some 1))
+                 (slice
+                    return.state.h
+                    ~dim:0
+                    ~step:1
+                    ~start:(Some 0)
+                    ~end_:(Some batch_size))
                  ~shape:[ 1; -1 ])
           in
           let output_w =
@@ -597,13 +608,46 @@ module M = struct
                     ~dim:0
                     ~step:1
                     ~start:(Some 0)
-                    ~end_:(Some 1))
+                    ~end_:(Some batch_size))
+                 ~shape:[ 1; -1 ])
+          in
+          let rec_w =
+            primal
+              (reshape
+                 (slice
+                    return.rec_weights
+                    ~dim:0
+                    ~step:1
+                    ~start:(Some 0)
+                    ~end_:(Some batch_size))
+                 ~shape:[ 1; -1 ])
+          in
+          let fb_w =
+            primal
+              (reshape
+                 (slice
+                    return.fb_weights
+                    ~dim:0
+                    ~step:1
+                    ~start:(Some 0)
+                    ~end_:(Some batch_size))
+                 ~shape:[ 1; -1 ])
+          in
+          let in_w =
+            primal
+              (reshape
+                 (slice
+                    return.in_weights
+                    ~dim:0
+                    ~step:1
+                    ~start:(Some 0)
+                    ~end_:(Some batch_size))
                  ~shape:[ 1; -1 ])
           in
           let a_t =
             primal
               (reshape
-                 (slice return.a_t ~dim:0 ~step:1 ~start:(Some 0) ~end_:(Some 1))
+                 (slice return.a_t ~dim:0 ~step:1 ~start:(Some 0) ~end_:(Some batch_size))
                  ~shape:[ 1; -1 ])
           in
           let pre_learning_rate =
@@ -614,7 +658,7 @@ module M = struct
                     ~dim:0
                     ~step:1
                     ~start:(Some 0)
-                    ~end_:(Some 1))
+                    ~end_:(Some batch_size))
                  ~shape:[ 1; -1 ])
           in
           let post_learning_rate =
@@ -625,7 +669,7 @@ module M = struct
                     ~dim:0
                     ~step:1
                     ~start:(Some 0)
-                    ~end_:(Some 1))
+                    ~end_:(Some batch_size))
                  ~shape:[ 1; -1 ])
           in
           let gamma = primal return.gamma in
@@ -642,6 +686,9 @@ module M = struct
           , exp_reward :: exp_rewards
           , reward :: rewards
           , output_w :: output_weights
+          , rec_w :: rec_weights
+          , fb_w :: fb_weights
+          , in_w :: in_weights
           , a_t :: a_ts
           , pre_learning_rate :: pre_learning_rates
           , post_learning_rate :: post_learning_rates
@@ -700,6 +747,24 @@ module M = struct
       |> Tensor.concatenate ~dim:0
       |> Tensor.to_bigarray ~kind:base.ba_kind
     in
+    let rec_weights =
+      List.rev rec_weights
+      |> List.hd_exn (* grab the last [1 × hidden] Tensor *)
+      |> Tensor.reshape ~shape:[ 1; -1 ]
+      |> Tensor.to_bigarray ~kind:base.ba_kind
+    in
+    let fb_weights =
+      List.rev fb_weights
+      |> List.hd_exn
+      |> Tensor.reshape ~shape:[ 1; -1 ]
+      |> Tensor.to_bigarray ~kind:base.ba_kind
+    in
+    let in_weights =
+      List.rev in_weights
+      |> List.hd_exn
+      |> Tensor.reshape ~shape:[ 1; -1 ]
+      |> Tensor.to_bigarray ~kind:base.ba_kind
+    in
     let a_ts =
       List.rev a_ts |> Tensor.concatenate ~dim:0 |> Tensor.to_bigarray ~kind:base.ba_kind
     in
@@ -737,6 +802,9 @@ module M = struct
     , exp_rewards
     , rewards
     , output_weights
+    , rec_weights
+    , fb_weights
+    , in_weights
     , a_ts
     , pre_learning_rates
     , post_learning_rates

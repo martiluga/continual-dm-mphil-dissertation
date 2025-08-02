@@ -93,14 +93,52 @@ let optimise ~max_iter =
             Task.episodes ~ctxs batch_size circle_dim
           in
           Owl.Dense.Matrix.Generic.save_txt ~out:(in_dir "ctxs") data.ctxs.ids;
+          let suffix = Printf.sprintf "_iter_%d" k in
           let prms = M.P.map prms ~f:Maths.const in
-          let accs, vs, acts, movs, _, _, _, _, _, _, _, _, _, _, _, _, _ =
+          let ( accs
+              , vs
+              , acts
+              , movs
+              , active_out_boundaries
+              , active_in_boundaries
+              , stimuli
+              , channels
+              , outputs
+              , exp_rewards
+              , rewards
+              , output_weights
+              , rec_weights
+              , fb_weights
+              , in_weights
+              , a_ts
+              , pre_learning_rates
+              , post_learning_rates
+              , gammas
+              , lrs )
+            =
             M.simulate ~prms data
           in
-          Mat.(save_txt ~out:(in_dir "acc") accs);
-          Mat.(save_txt ~out:(in_dir "acts") acts);
-          Mat.(save_txt ~out:(in_dir "vs") vs);
-          Mat.(save_txt ~out:(in_dir "movs") movs));
+          let save name mat = Mat.save_txt ~out:(in_dir (name ^ suffix)) mat in
+          save "accs" accs;
+          save "vs" vs;
+          save "acts" acts;
+          save "movs" movs;
+          save "active_out_boundaries" active_out_boundaries;
+          save "active_in_boundaries" active_in_boundaries;
+          save "stimuli" stimuli;
+          save "channels" channels;
+          save "outputs" outputs;
+          save "exp_rewards" exp_rewards;
+          save "rewards" rewards;
+          save "output_weights" output_weights;
+          save "rec_weights" rec_weights;
+          save "fb_weights" fb_weights;
+          save "in_weights" in_weights;
+          save "a_ts" a_ts;
+          save "pre_learning_rates" pre_learning_rates;
+          save "post_learning_rates" post_learning_rates;
+          save "gammas" gammas;
+          save "lrs" lrs);
         state, new_state, skipped
       with
       | _e ->

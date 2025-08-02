@@ -272,6 +272,7 @@ module Context_transitions = struct
     let sample ~params ~coherence ~boundary_sampling ~t_max ~batch_size =
       (* it will always spend a third of tmax in init *)
       let tinit = t_max / 3 in
+      (* let tinit = 200 in*)
       (* get where there is or not evoked recovery *)
       let tev = get_evoked_time params.tev in
       let tneg = params.tneg in

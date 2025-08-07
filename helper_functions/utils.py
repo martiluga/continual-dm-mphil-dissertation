@@ -27,6 +27,15 @@ def make_folder(folder_name: str):
     os.makedirs(folder_path)
     return folder_path
 
+# function that creates a new folder and deletes if it existed
+def make_folder_existing(folder_name: str):
+    folder_path = os.path.join(os.getcwd(), folder_name)
+    if os.path.exists(folder_path):
+        return folder_path
+    else:
+        os.makedirs(folder_path)
+    return folder_path
+
 # unique id folder
 def make_folder_unique(base_folder: str):
     timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")

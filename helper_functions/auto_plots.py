@@ -11,6 +11,10 @@ from matplotlib.animation import FuncAnimation
 from matplotlib.colors import Normalize
 from mpl_toolkits.axes_grid1 import make_axes_locatable
 import seaborn as sns
+from sklearn.linear_model import LogisticRegression
+from sklearn.preprocessing import StandardScaler
+from sklearn.model_selection import train_test_split
+from sklearn.metrics import accuracy_score, classification_report
 
 # defining functions
 def use_latex():
@@ -71,7 +75,7 @@ def plotting_settings():
 # this function takes two dataframes and plots accuracy and context id
 # TODO: use the retrieval of segments from custom metrics to avoid repetition
 def plot_ctxs_acc(ctxs_df, accs_df, folder_path=None, cmap=plt.cm.viridis, timestep=None, add_title=False
-                  , scatter_plot=True, every_x_ticks=200):
+                  , scatter_plot=True, every_x_ticks=200, add_cap=False):
     use_latex()
     ctxs = ctxs_df.to_numpy().flatten()
     accs = accs_df.to_numpy().flatten()
@@ -100,9 +104,13 @@ def plot_ctxs_acc(ctxs_df, accs_df, folder_path=None, cmap=plt.cm.viridis, times
     ax.set_xlabel("Trial Index (t)")
     ax.set_ylabel("Accuracy") 
 
-    # add a gray line and tick at y=0.5
+    # add gray lines and ticks at y=0.5 and y=0.75 if add_cap
     ax.axhline(y=0.5, color='gray', linestyle='--', alpha=0.5)
-    ax.set_yticks(list(ax.get_yticks()) + [0.5])
+    if add_cap:
+        ax.axhline(y=0.75, color='gray', linestyle='--', alpha=0.5)
+        ax.set_yticks([0.40, 0.50, 0.75, 1.00])
+    else:
+        ax.set_yticks(list(ax.get_yticks()) + [0.5])
         
     # Find all context shift points
     context_shifts = [i-1 for i in range(1, len(ctxs)) if ctxs[i] != ctxs[i-1]]
@@ -167,6 +175,101 @@ def plot_histogram_angles(movement_df, timesteps, name, folder_path=None, batch_
         terminate_plt(folder_path, "histogram_angles_"+name)
     else:
         plt.show()
+
+# plot classification accuracy vs boundary angle
+def plot_classification_angle_histogram(df_acts, df_outboundaries, df_inboundaries, df_ctxs, folder_path=None, 
+                                batch_size=256, hidden_dim=64, cmap=plt.cm.viridis, add_title=False):
+    use_latex()
+    arr_acts = df_acts.to_numpy().reshape(-1, batch_size, hidden_dim)
+    total_timesteps = arr_acts.shape[0]
+    acts_all = arr_acts
+    input_boundaries = df_outboundaries.values.reshape(total_timesteps, batch_size, 2)
+    output_boundaries = df_inboundaries.values.reshape(total_timesteps, batch_size, 2)
+    contexts_all = df_ctxs.values.reshape(total_timesteps, batch_size)
+
+    angles = []
+    accuracies = []
+    all_y_true = []
+    all_y_pred = []
+
+    for b in range(batch_size):
+        X_b = acts_all[:, b, :]
+        y_raw = contexts_all[:, b]
+        y_b = (y_raw == 0).astype(int)
+
+        ctx0_mask = (y_raw == 0)
+        ctx1_mask = (y_raw == 1)
+        ctx0_boundary = output_boundaries[ctx0_mask, b, :][0]
+        ctx1_boundary = output_boundaries[ctx1_mask, b, :][0]
+
+        dot_product = np.abs(np.dot(ctx0_boundary, ctx1_boundary))
+        norms = np.linalg.norm(ctx0_boundary) * np.linalg.norm(ctx1_boundary)
+        angle = np.degrees(np.arccos(np.clip(dot_product / norms, 0.0, 1.0)))
+
+        X_train, X_test, y_train, y_test = train_test_split(
+            X_b, y_b, test_size=0.2, random_state=42, stratify=y_b
+        )
+
+        scaler = StandardScaler()
+        X_train_scaled = scaler.fit_transform(X_train)
+        X_test_scaled = scaler.transform(X_test)
+
+        clf = LogisticRegression(penalty='l2', C=1.0, solver='lbfgs', random_state=42, max_iter=1000)
+        clf.fit(X_train_scaled, y_train)
+        y_pred = clf.predict(X_test_scaled)
+
+        angles.append(angle)
+        accuracies.append(accuracy_score(y_test, y_pred))
+        all_y_true.extend(y_test)
+        all_y_pred.extend(y_pred)
+
+    bins = np.arange(0, 91, 10)
+    bin_centers = (bins[:-1] + bins[1:]) / 2
+
+    mean_accuracies = []
+    std_accuracies = []
+    for i in range(len(bins)-1):
+        mask = (np.array(angles) >= bins[i]) & (np.array(angles) < bins[i+1])
+        if np.sum(mask) > 0:
+            mean_accuracies.append(np.mean(np.array(accuracies)[mask]))
+            std_accuracies.append(np.std(np.array(accuracies)[mask]))
+        else:
+            mean_accuracies.append(np.nan)
+            std_accuracies.append(np.nan)
+
+    fig, ax = plt.subplots(figsize=(8, 4))
+    
+    # Normalize mean accuracies for color mapping
+    norm = plt.Normalize(np.nanmin(mean_accuracies), np.nanmax(mean_accuracies))
+    
+    bars = ax.bar(bin_centers, mean_accuracies, width=8, alpha=0.7,
+                 yerr=std_accuracies, capsize=5)
+    
+    # Color each bar according to its height using viridis colormap
+    for bar, height in zip(bars, mean_accuracies):
+        if not np.isnan(height):
+            bar.set_color(cmap(norm(height)))
+            bar.set_edgecolor('black')
+    
+    ax.set_xlabel(r'$\cos^{-1}(|CS|)$ (°)')
+    ax.set_ylabel('Accuracy')
+    if add_title:
+        ax.set_title('Average Classification Accuracy vs Boundary Angle')
+    ax.grid(True)
+    
+    plt.tight_layout()
+
+    if folder_path:
+        terminate_plt(folder_path, "classification_accuracy_histogram")
+    else:
+        plt.show()
+
+    print(f"\nOverall statistics:")
+    print(f"Average accuracy: {np.mean(accuracies):.3f} ± {np.std(accuracies):.3f}")
+    print(f"Average angle: {np.mean(angles):.1f} ± {np.std(angles):.1f} degrees")
+    print(f"\nMean Classification Report Across All Batches:")
+    print(classification_report(all_y_true, all_y_pred, target_names=['Context 0', 'Context 1']))
+
 
 # this gives out a 3d histogram with angles
 def plot_3d_histogram_angles(movement_df, name, folder_path=None, batch_size=256, bin_size=10, cmap=plt.cm.viridis):
@@ -525,7 +628,7 @@ def plot_cosine_similarity(
     df_stim, df_out, df_ctxs, folder_path=None, name="stim_out_",
     batch_size=256, cmap=plt.cm.viridis, select_batch=None,
     select_timestep=None, add_title=False, add_std=True,
-    show_legend=False, every_x_ticks=200):
+    show_legend=False, every_x_ticks=200, cmap_tone=0.5):
     use_latex()
 
     stim_array = df_stim.to_numpy().reshape(-1, batch_size, 2)
@@ -558,15 +661,15 @@ def plot_cosine_similarity(
     # --- main plot
     if select_batch is not None:
         cos_sim_batch = cos_sim[:, select_batch]
-        ax.plot(cos_sim_batch, color=cmap(0.5), label=f'|CS|, Batch {select_batch}')
+        ax.plot(cos_sim_batch, color=cmap(cmap_tone), label=f'|CS|, Batch {select_batch}')
         ymin, ymax = cos_sim_batch.min(), cos_sim_batch.max()
     else:
         mean_cos = np.mean(cos_sim, axis=1)
         std_cos  = np.std(cos_sim, axis=1)
-        ax.plot(mean_cos, color=cmap(0.5), label='Mean |CS|')
+        ax.plot(mean_cos, color=cmap(cmap_tone), label='Mean |CS|')
         if add_std:
             ax.fill_between(np.arange(T), mean_cos - std_cos, mean_cos + std_cos,
-                            alpha=0.3, color=cmap(0.5), label='\u00b11 Standard Deviation')
+                            alpha=0.3, color=cmap(cmap_tone), label='\u00b11 Standard Deviation')
             ymin, ymax = (mean_cos - std_cos).min(), (mean_cos + std_cos).max()
         else:
             ymin, ymax = mean_cos.min(), mean_cos.max()
@@ -815,27 +918,48 @@ def plot_svd_first_second(df_output_weights, df_ctxs, folder_path=None, hidden_d
         plt.show()
 
 # plot ratio of second to first singular values across time
-def plot_svd_ratio(df_output_weights, df_ctxs, folder_path=None, hidden_dim=64, cmap=plt.cm.viridis,
-                   select_batch=None, batch_size=256, out_dim=2, add_title=False, add_std=True, 
-                   every_x_ticks=200):
+def plot_svd_ratio(
+    df_output_weights, df_ctxs, folder_path=None, hidden_dim=64, cmap=plt.cm.viridis,
+    select_batch=None, batch_size=256, out_dim=2, add_title=False, add_std=True,
+    show_legend=False, every_x_ticks=200, cmap_tone=0.5, single_batch=False):
     use_latex()
-    weights = df_output_weights.values.reshape(-1, batch_size, hidden_dim, out_dim)
-    
-    fig2, ax2 = plt.subplots(figsize=(10, 4))
 
+    # case in which a single batch was saved
+    if single_batch:
+        weights = df_output_weights.values.reshape(-1, hidden_dim, out_dim)
+    else:
+        weights = df_output_weights.values.reshape(-1, batch_size, hidden_dim, out_dim)
+    
+    # --- layout: main axis + small strip below, shared x
+    fig = plt.figure(figsize=(10, 4))  # remove constrained_layout
+    gs = fig.add_gridspec(nrows=2, ncols=1, height_ratios=[6, 0.9], hspace=0)  # force no vertical space
+    
+    ax = fig.add_subplot(gs[0, 0])
+    cax = fig.add_subplot(gs[1, 0], sharex=ax)
+    
+    # Make sure x-label from cax doesn't push things apart
+    ax.tick_params(axis='x', which='both', labelbottom=False)
+    
+    # --- main plot
     if select_batch is not None:
         # Plot single batch
-        weights_batch = weights[:, select_batch, :, :]
+        if single_batch:
+            weights_batch = weights
+        else:
+            weights_batch = weights[:, select_batch, :, :]
         weights_batch = weights_batch.reshape(-1, hidden_dim, 2)
-        U_t, S_t, V_t = np.linalg.svd(weights_batch, full_matrices=False)
+        _, S_t, _ = np.linalg.svd(weights_batch, full_matrices=False)
         ratio = S_t[:,1] / S_t[:,0]
-        ax2.plot(ratio, color=cmap(0.5))
-        ax2.set_title('Ratio of Second to First Singular Value, Batch '+str(select_batch))
+        ax.plot(ratio, color=cmap(cmap_tone), label=f'σ₂/σ₁, Batch {select_batch}')
+        ymin, ymax = ratio.min(), ratio.max()
     else:
         # Plot mean and std across all batches
         ratios = []
         for b in range(batch_size):
-            weights_batch = weights[:,b,:,:]
+            if single_batch:
+                weights_batch = weights
+            else:
+                weights_batch = weights[:,b,:,:]
             weights_batch = weights_batch.reshape(-1, hidden_dim, 2)
             _, S_t, _ = np.linalg.svd(weights_batch, full_matrices=False)
             ratio = S_t[:,1] / S_t[:,0]
@@ -844,41 +968,67 @@ def plot_svd_ratio(df_output_weights, df_ctxs, folder_path=None, hidden_dim=64, 
         ratio_mean = np.mean(ratios, axis=0)
         ratio_std = np.std(ratios, axis=0)
         
-        ax2.plot(ratio_mean, color=cmap(0.5), label='Mean ratio')
-        ax2.fill_between(np.arange(len(ratio_mean)),
-                        ratio_mean - ratio_std,
-                        ratio_mean + ratio_std,
-                        alpha=0.3, color=cmap(0.5))
-        ax2.legend()
-        if add_title:
-            ax2.set_title('Mean Ratio of Second to First Singular Value')
+        ax.plot(ratio_mean, color=cmap(cmap_tone), label='Mean σ₂/σ₁')
+        if add_std:
+            ax.fill_between(np.arange(len(ratio_mean)),
+                          ratio_mean - ratio_std,
+                          ratio_mean + ratio_std,
+                          alpha=0.3, color=cmap(cmap_tone), label='\u00b11 Standard Deviation')
+            ymin, ymax = (ratio_mean - ratio_std).min(), (ratio_mean + ratio_std).max()
+        else:
+            ymin, ymax = ratio_mean.min(), ratio_mean.max()
 
-    ax2.set_xlabel('')
-    ax2.set_ylabel('Ratio λ₂/λ₁')
-    ax2.set_xticklabels([])
-    ax2.set_xlim(0, len(weights)-1)
+    # labels/title
+    ax.set_ylabel('σ₂/σ₁')
+    if add_title:
+        base = 'Ratio of Second to First Singular Value'
+        if select_batch is not None:
+            base += f' (Batch {select_batch})'
+        ax.set_title(base)
 
-    # add context bar below plot
-    divider = make_axes_locatable(ax2)
-    cax = divider.append_axes("bottom", size="10%", pad=0.01)
+    # limits
+    pad = max((ymax - ymin) * 0.05, 1e-6)
+    ax.set_ylim(max(0, ymin - pad), min(1, ymax + pad))
+    ax.set_xlim(0, len(weights)-1)
+
+    # legend outside (optional)
+    if show_legend:
+        leg = ax.legend(loc='upper left', bbox_to_anchor=(1.02, 1.0), borderaxespad=0.0)
+        fig.subplots_adjust(right=0.82)
+
+    # --- context strip below (single place for x-ticks/label)
     contexts = df_ctxs.iloc[:,0].values
-    cax.imshow(contexts.reshape(1, -1), extent=[0, len(weights), 0, 1], aspect='auto', cmap='viridis')
+    cax.imshow(contexts.reshape(1, -1),
+               aspect='auto',
+               cmap='viridis',
+               interpolation='nearest',
+               extent=[-0.5, len(weights) - 0.5, 0, 1],
+               origin='upper')
+    plt.subplots_adjust(hspace=0)
+    
     cax.set_yticks([])
+    cax.set_xlabel('Trial Index (t)')
 
-    context_changes = np.where(contexts[1:] != contexts[:-1])[0]
-    for change_idx in context_changes:
-        next_context = contexts[change_idx + 1]
-        color = plt.cm.viridis(next_context / contexts.max())
-        ax2.axvline(x=change_idx, color=color, linestyle='--', linewidth=2.0)
-        cax.axvline(x=change_idx, color=color, linestyle='--', linewidth=2.0)
+    # context change lines on both axes
+    change_idxs = np.where(contexts[1:] != contexts[:-1])[0]
+    max_ctx = max(1, contexts.max())
+    if len(change_idxs) < 20:
+        for x in change_idxs:
+            color = plt.cm.viridis(contexts[x] / max_ctx)
+            ax.axvline(x=x, color='gray', linestyle='--', linewidth=2.0)
+            cax.axvline(x=x, color='gray', linestyle='--', linewidth=2.0)
 
-    cax.set_xticks([0] + list(context_changes) + [len(weights)-1])
-    cax.set_xticklabels([0] + list(context_changes) + [len(weights)-1])
-    cax.set_xlabel('Timesteps')
+    if len(change_idxs) < 20:
+        xticks = np.unique(np.r_[0, change_idxs, len(weights)-1])
+    else:
+        xticks = list(range(0, len(weights), every_x_ticks))
 
-    plt.tight_layout()
+    cax.set_xticks(xticks)
+    cax.set_xticklabels(xticks)
+
+    # done
     if folder_path:
-        suffix = f"_batch_{select_batch}" if select_batch is not None else "_mean"
+        suffix = f"_batch_{select_batch}" if select_batch is not None else "_mean" if not single_batch else "_single_batch"
         terminate_plt(folder_path, "svd_ratio" + suffix)
     else:
         plt.show()
@@ -1017,7 +1167,7 @@ def plot_boundaries_signs_hist(df_stim, df_out, df_inb, df_outb, batch_size=256,
 
 # plot circular vectors along timesteps
 def plot_circular_rightvectors_singlebatch(df_output_weights, folder_path, hidden_dim=64, type='First', cmap=plt.cm.viridis,
-                                     select_batch=0, batch_size=256, out_dim=2):
+                                     select_batch=0, batch_size=256, out_dim=2, add_title=False, add_colorbar=True):
     use_latex()
     weights = df_output_weights.values.reshape(-1, batch_size, hidden_dim, out_dim)[:, select_batch, :, :]
     weights = weights.reshape(-1, hidden_dim, 2)
@@ -1038,17 +1188,17 @@ def plot_circular_rightvectors_singlebatch(df_output_weights, folder_path, hidde
                 angles='xy', scale_units='xy', scale=1,
                 color=cmap(norm(i)))
 
-    sm = plt.cm.ScalarMappable(cmap=cmap, norm=norm)
-    sm.set_array([])
-    plt.colorbar(sm, ax=ax, label='Timestep')
+    if add_colorbar:
+        sm = plt.cm.ScalarMappable(cmap=cmap, norm=norm)
+        sm.set_array([])
+        plt.colorbar(sm, ax=ax, label='Trial Index (t)')
 
     ax.set_aspect('equal')
     ax.set_xlim(-1.2, 1.2)
     ax.set_ylim(-1.2, 1.2)
-    ax.grid(True)
-    ax.set_xlabel('X vector component')
-    ax.set_ylabel('Y vector component')
-    ax.set_title(type+' Right Singular Vector in Unit Circle, Batch '+str(select_batch))
+    ax.set_axis_off()
+    if add_title:
+        ax.set_title(type+' Right Singular Vector in Unit Circle, Batch '+str(select_batch))
     plt.tight_layout()
 
     if folder_path:
@@ -1057,31 +1207,45 @@ def plot_circular_rightvectors_singlebatch(df_output_weights, folder_path, hidde
         plt.show()
 
 # plot the boundary vectors along circumference to compare against right singular vectors
-def plot_boundaries_singlebatch(df_outboundaries, folder_path, batch_size=256, cmap=plt.cm.viridis, select_batch=0, out_dim=2):
+def plot_boundaries_singlebatch(df_outboundaries, df_ctxs, folder_path, batch_size=256, cmap=plt.cm.viridis, select_batch=0, out_dim=2, add_title=False, add_legend=False):
+    use_latex()
     outb_array = (df_outboundaries.to_numpy().reshape(-1, batch_size, 2))
     unique_vectors = np.unique(outb_array[:,select_batch,:], axis=0)
-    fig, ax = plt.subplots(figsize=(8, 6))
+    
+    # Adjust figure size if legend is added
+    if add_legend:
+        fig, ax = plt.subplots(figsize=(10, 6))  # Wider figure to accommodate legend
+    else:
+        fig, ax = plt.subplots(figsize=(8, 6))
+        
     circle = plt.Circle((0, 0), 1, fill=False, color='gray', linestyle='--')
     ax.add_artist(circle)
-    norm = plt.Normalize(0, len(unique_vectors)-1)
-
+    # get unique contexts
+    # Get contexts in order of first appearance
+    contexts = df_ctxs.iloc[:,select_batch]
+    unique_contexts = pd.unique(contexts)
+    
+    # Map first context to lightest color (0.9) and second to darkest (0.1)
+    color_values = [1.0, 0.0]
+    
     for i, vec in enumerate(unique_vectors):
-        ax.quiver(0, 0, vec[0], vec[1], 
-                angles='xy', scale_units='xy', scale=1,
-                color=cmap(norm(i)),
-                label=f'Vector {i+1}')
-
-    sm = plt.cm.ScalarMappable(cmap=cmap, norm=norm)
-    sm.set_array([])
-    plt.colorbar(sm, ax=ax, label='Vector index')
+        ax.quiver(0, 0, vec[0], vec[1],
+                angles='xy', scale_units='xy', scale=1, 
+                color=cmap(color_values[i]),
+                label=f'Boundary {unique_contexts[i]}')
 
     ax.set_aspect('equal')
     ax.set_xlim(-1.2, 1.2)
     ax.set_ylim(-1.2, 1.2)
-    ax.grid(True)
-    ax.set_xlabel('X vector component')
-    ax.set_ylabel('Y vector component')
-    ax.set_title('Output Boundary Vectors in Unit Circle, Batch '+str(select_batch))
+    ax.set_axis_off()
+    
+    if add_title:
+        ax.set_title('Output Boundary Vectors in Unit Circle, Batch '+str(select_batch))
+        
+    if add_legend:
+        # Place legend outside plot on the right
+        ax.legend(bbox_to_anchor=(1.05, 1), loc='upper left')
+        plt.tight_layout()  # Adjust layout to prevent legend cutoff
 
     if folder_path:
         terminate_plt(folder_path, "boundary_vectors_batch_"+str(select_batch)+"_")
@@ -1089,8 +1253,9 @@ def plot_boundaries_singlebatch(df_outboundaries, folder_path, batch_size=256, c
         plt.show()
 
 # scatter plot of angular differences for multiple batches in absolute cosine
-def plot_scatter_angular_diff_singlebatch(df_outboundaries, df_output_weights, folder_path=None, hidden_dim=64, type='First', cmap=plt.cm.viridis,
-                                              select_batch=None, batch_size=256, out_dim=2):
+def plot_scatter_angular_diff_singlebatch(df_outboundaries, df_output_weights, df_ctxs, folder_path=None, hidden_dim=64, type='First', cmap=plt.cm.viridis,
+                                              select_batch=None, batch_size=256, out_dim=2, cmap_tone=0.5, every_x_ticks=200
+                                              , add_title=False, add_legend=False):
     use_latex()
     outb_array = df_outboundaries.to_numpy().reshape(-1, batch_size, 2)
     weights = df_output_weights.values.reshape(-1, batch_size, hidden_dim, out_dim)
@@ -1104,9 +1269,6 @@ def plot_scatter_angular_diff_singlebatch(df_outboundaries, df_output_weights, f
         T = len(V_t)
         angles = np.zeros(T)
         boundaries = outb_array[:, select_batch, :]  # shape (T, 2)
-        unique_boundaries = np.unique(boundaries, axis=0)
-        boundary_colors = {tuple(vec): i for i, vec in enumerate(unique_boundaries)}
-        boundary_indices = [boundary_colors[tuple(b)] for b in boundaries]
 
         for i in range(T):
             v = V_t[i, 0] if type.lower() == 'first' else V_t[i, 1]
@@ -1114,20 +1276,58 @@ def plot_scatter_angular_diff_singlebatch(df_outboundaries, df_output_weights, f
             cos_sim = np.abs(np.dot(v, b) / (np.linalg.norm(v) * np.linalg.norm(b)))
             angles[i] = np.degrees(np.arccos(np.clip(cos_sim, -1.0, 1.0)))
 
-        fig, ax = plt.subplots(figsize=(10, 5))
-        scatter = ax.scatter(np.arange(T), angles, c=boundary_indices, cmap=cmap)
-        plt.colorbar(scatter, ax=ax, label='Boundary Index')
+        # --- layout: main axis + small strip below, shared x
+        fig = plt.figure(figsize=(10, 4))  # remove constrained_layout
+        gs = fig.add_gridspec(nrows=2, ncols=1, height_ratios=[6, 0.9], hspace=0)  # force no vertical space
+        
+        ax = fig.add_subplot(gs[0, 0])
+        cax = fig.add_subplot(gs[1, 0], sharex=ax)
+        
+        # Make sure x-label from cax doesn't push things apart
+        ax.tick_params(axis='x', which='both', labelbottom=False)
 
-        ax.set_xlabel('Timestep')
-        ax.set_ylabel('Angle (degrees)')
-        ax.set_title(f'Angular Difference Between Output Boundaries and {type} Singular Vector\n(using absolute cosine), Batch {select_batch}')
+        # --- main plot
+        ax.scatter(np.arange(T), angles, color=cmap(cmap_tone))
+        ax.set_ylabel('$\cos^{-1}(|CS|)$ (°)')
+        if add_title:
+            ax.set_title(f'Angular Difference Between Output Boundaries and {type} Singular Vector\n(using absolute cosine), Batch {select_batch}')
         ax.grid(True)
-        plt.tight_layout()
+        ax.set_xlim(0, T-1)
+
+        # --- context strip below (single place for x-ticks/label)
+        contexts = df_ctxs.iloc[:,0].values
+        cax.imshow(contexts.reshape(1, -1),
+                  aspect='auto',
+                  cmap='viridis',
+                  interpolation='nearest',
+                  extent=[-0.5, T - 0.5, 0, 1],
+                  origin='upper')
+        plt.subplots_adjust(hspace=0)
+        
+        cax.set_yticks([])
+        cax.set_xlabel('Trial Index (t)')
+
+        # context change lines on both axes
+        change_idxs = np.where(contexts[1:] != contexts[:-1])[0]
+        max_ctx = max(1, contexts.max())
+        if len(change_idxs) < 20:
+            for x in change_idxs:
+                color = plt.cm.viridis(contexts[x] / max_ctx)
+                ax.axvline(x=x, color='gray', linestyle='--', linewidth=2.0)
+                cax.axvline(x=x, color='gray', linestyle='--', linewidth=2.0)
+
+        if len(change_idxs) < 20:
+            xticks = np.unique(np.r_[0, change_idxs, T-1])
+        else:
+            xticks = list(range(0, T, every_x_ticks))
+
+        cax.set_xticks(xticks)
+        cax.set_xticklabels(xticks)
 
     else:
         # Multiple batch case - compute mean and std across all batches
         T = len(weights)
-        all_angles = np.zeros((batch_size, T))
+        all_cos_sims = np.zeros((batch_size, T))
         
         for b in range(batch_size):
             weights_batch = weights[:, b, :, :].reshape(-1, hidden_dim, 2)
@@ -1138,23 +1338,75 @@ def plot_scatter_angular_diff_singlebatch(df_outboundaries, df_output_weights, f
                 v = V_t[i, 0] if type.lower() == 'first' else V_t[i, 1]
                 bound = boundaries[i]
                 cos_sim = np.abs(np.dot(v, bound) / (np.linalg.norm(v) * np.linalg.norm(bound)))
-                all_angles[b, i] = np.degrees(np.arccos(np.clip(cos_sim, -1.0, 1.0)))
+                all_cos_sims[b, i] = cos_sim
 
-        mean_angles = np.mean(all_angles, axis=0)
-        std_angles = np.std(all_angles, axis=0)
+        mean_cos = np.mean(all_cos_sims, axis=0)
+        std_cos = np.std(all_cos_sims, axis=0)
 
-        fig, ax = plt.subplots(figsize=(10, 5))
-        ax.plot(np.arange(T), mean_angles, linewidth=2)
+        # --- layout: main axis + small strip below, shared x
+        fig = plt.figure(figsize=(10, 4))  # remove constrained_layout
+        gs = fig.add_gridspec(nrows=2, ncols=1, height_ratios=[6, 0.9], hspace=0)  # force no vertical space
+        
+        ax = fig.add_subplot(gs[0, 0])
+        cax = fig.add_subplot(gs[1, 0], sharex=ax)
+        
+        # Make sure x-label from cax doesn't push things apart
+        ax.tick_params(axis='x', which='both', labelbottom=False)
+
+        # --- main plot
+        ax.plot(mean_cos, color=cmap(cmap_tone), label='Mean |CS|')
         ax.fill_between(np.arange(T), 
-                       mean_angles - std_angles,
-                       mean_angles + std_angles,
-                       color=cmap(0.7), alpha=0.2)
+                       mean_cos - std_cos,
+                       mean_cos + std_cos,
+                       alpha=0.3, color=cmap(cmap_tone), label='\u00b11 Standard Deviation')
 
-        ax.set_xlabel('Timestep')
-        ax.set_ylabel('Angle (degrees)')
-        ax.set_title(f'Mean Angular Difference Between Output Boundaries and {type} Singular Vector\n(using absolute cosine), Across All Batches')
+        # 2D random alignment reference
+        ax.axhline(y=0.637, color='gray', linestyle='--', alpha=0.5, label='2D Random Alignment', linewidth=2)
+        
+        # Set only min, max and 0.637 y-ticks
+        ymin, ymax = (mean_cos - std_cos).min(), (mean_cos + std_cos).max()
+        ax.set_yticks([ymin, 0.637, 1.0])
+
+        ax.set_ylabel('|CS|')
+        if add_title:
+            ax.set_title(f'Absolute Cosine Similarity Between Output Boundaries and {type} Singular Vector\nAcross All Batches')
         ax.grid(True)
-        plt.tight_layout()
+        ax.set_xlim(0, T-1)
+        
+        # Legend
+        if add_legend:
+            ax.legend(loc='upper left', bbox_to_anchor=(1.02, 1.0), borderaxespad=0.0)
+            fig.subplots_adjust(right=0.82)
+
+        # --- context strip below (single place for x-ticks/label)
+        contexts = df_ctxs.iloc[:,0].values
+        cax.imshow(contexts.reshape(1, -1),
+                  aspect='auto',
+                  cmap='viridis',
+                  interpolation='nearest',
+                  extent=[-0.5, T - 0.5, 0, 1],
+                  origin='upper')
+        plt.subplots_adjust(hspace=0)
+        
+        cax.set_yticks([])
+        cax.set_xlabel('Trial Index (t)')
+
+        # context change lines on both axes
+        change_idxs = np.where(contexts[1:] != contexts[:-1])[0]
+        max_ctx = max(1, contexts.max())
+        if len(change_idxs) < 20:
+            for x in change_idxs:
+                color = plt.cm.viridis(contexts[x] / max_ctx)
+                ax.axvline(x=x, color='gray', linestyle='--', linewidth=2.0)
+                cax.axvline(x=x, color='gray', linestyle='--', linewidth=2.0)
+
+        if len(change_idxs) < 20:
+            xticks = np.unique(np.r_[0, change_idxs, T-1])
+        else:
+            xticks = list(range(0, T, every_x_ticks))
+
+        cax.set_xticks(xticks)
+        cax.set_xticklabels(xticks)
 
     if folder_path:
         suffix = f"_batch_{select_batch}" if select_batch is not None else "_all_batches"
@@ -1202,8 +1454,10 @@ def plot_activation_matrix(df_acts, df_ctxs, folder_path=None, select_batch=0, b
     else:
         plt.show()
 
-def compute_sign_agreements(df_output_weights, df_acts, df_stimulus, df_inboundaries, df_ctxs, folder_path=None, batch=None, hidden_dim=64, batch_size=256, out_dim=2):
+# getting sign agreements between readout weights and activations
+def compute_sign_agreements(df_output_weights, df_acts, df_stimulus, df_inboundaries, df_ctxs, folder_path=None, batch=None, hidden_dim=64, batch_size=256, out_dim=2, add_title=False, add_std=True, show_legend=False, every_x_ticks=200, cmap_tone=0.5, add_grid=True):
     """Compute sign agreements between readout weights and activations"""
+    use_latex()
     
     if batch is not None:
         batches = [batch]
@@ -1252,93 +1506,94 @@ def compute_sign_agreements(df_output_weights, df_acts, df_stimulus, df_inbounda
             per_context_agreements[t] = np.sum(sign_agreements[last_change:t+1])
             
         all_agreements.append(per_context_agreements)
+
+    # --- layout: main axis + small strip below, shared x
+    fig = plt.figure(figsize=(10, 4))
+    gs = fig.add_gridspec(nrows=2, ncols=1, height_ratios=[6, 0.9], hspace=0)
     
+    ax = fig.add_subplot(gs[0, 0])
+    cax = fig.add_subplot(gs[1, 0], sharex=ax)
+    
+    # Make sure x-label from cax doesn't push things apart
+    ax.tick_params(axis='x', which='both', labelbottom=False)
+    
+    # --- main plot
     if batch is not None:
-        # Plot single batch results
-        fig, ax = plt.subplots(figsize=(12, 5))
-        ax.plot(all_agreements[0])
-        ax.set_xlabel('')
-        ax.set_ylabel('Per-Context Cumulative\nSign Agreements')
-        ax.set_title(f'Per-Context Cumulative Sign Agreements (Batch {batch})')
-        ax.grid(True)
-        ax.set_xlim(0, len(sign_agreements)-1)
-
-        # Add context changes to plot
-        contexts = df_ctxs.iloc[:,0].values
-        context_changes = np.where(contexts[1:] != contexts[:-1])[0]
-        for change_idx in context_changes:
-            next_context = contexts[change_idx + 1]
-            color = plt.cm.viridis(next_context / contexts.max())
-            ax.axvline(x=change_idx, color=color, linestyle='--', linewidth=2.0)
-
-        # Add context bar below plot
-        divider = make_axes_locatable(ax)
-        cax = divider.append_axes("bottom", size="10%", pad=0.01)
-        cax.imshow(contexts.reshape(1, -1), extent=[0, len(sign_agreements), 0, 1], aspect='auto', cmap='viridis')
-        cax.set_yticks([])
-
-        for change_idx in context_changes:
-            next_context = contexts[change_idx + 1]
-            color = plt.cm.viridis(next_context / contexts.max())
-            cax.axvline(x=change_idx, color=color, linestyle='--', linewidth=2.0)
-
-        cax.set_xticks([0] + list(context_changes) + [len(sign_agreements)-1])
-        cax.set_xticklabels([0] + list(context_changes) + [len(sign_agreements)-1])
-        cax.set_xlabel('Timesteps')
-
-        plt.tight_layout()
-        if folder_path:
-            terminate_plt(folder_path,  f"sign_agreements_"+str(select_batch)+"_")
-        else:
-            plt.show()
-        
+        # Plot single batch
+        ax.plot(all_agreements[0], color=plt.cm.viridis(cmap_tone), label=f'Sign Agreements, Batch {batch}')
+        ymin, ymax = all_agreements[0].min(), all_agreements[0].max()
     else:
         # Plot mean and std across batches
         agreements_array = np.array(all_agreements)
         mean_agreements = np.mean(agreements_array, axis=0)
         std_agreements = np.std(agreements_array, axis=0)
         
-        fig, ax = plt.subplots(figsize=(12, 5))
-        ax.plot(mean_agreements, label='Mean')
-        ax.fill_between(range(len(mean_agreements)), 
-                       mean_agreements - std_agreements,
-                       mean_agreements + std_agreements,
-                       alpha=0.3, label='±1 std')
-        ax.set_xlabel('')
-        ax.set_ylabel('Per-Context Cumulative\nSign Agreements')
-        ax.set_title('Mean Per-Context Cumulative Sign Agreements Across Batches')
-        ax.grid(True)
-        ax.legend()
-        ax.set_xlim(0, len(sign_agreements)-1)
-
-        # Add context changes to plot
-        contexts = df_ctxs.iloc[:,0].values
-        context_changes = np.where(contexts[1:] != contexts[:-1])[0]
-        for change_idx in context_changes:
-            next_context = contexts[change_idx + 1]
-            color = plt.cm.viridis(next_context / contexts.max())
-            ax.axvline(x=change_idx, color=color, linestyle='--', linewidth=2.0)
-
-        # Add context bar below plot
-        divider = make_axes_locatable(ax)
-        cax = divider.append_axes("bottom", size="10%", pad=0.01)
-        cax.imshow(contexts.reshape(1, -1), extent=[0, len(sign_agreements), 0, 1], aspect='auto', cmap='viridis')
-        cax.set_yticks([])
-
-        for change_idx in context_changes:
-            next_context = contexts[change_idx + 1]
-            color = plt.cm.viridis(next_context / contexts.max())
-            cax.axvline(x=change_idx, color=color, linestyle='--', linewidth=2.0)
-
-        cax.set_xticks([0] + list(context_changes) + [len(sign_agreements)-1])
-        cax.set_xticklabels([0] + list(context_changes) + [len(sign_agreements)-1])
-        cax.set_xlabel('Timesteps')
-
-        plt.tight_layout()
-        if folder_path:
-            terminate_plt(folder_path,  f"sign_agreements_"+str(select_batch)+"_")
+        ax.plot(mean_agreements, color=plt.cm.viridis(cmap_tone), label='Mean Sign Agreements')
+        if add_std:
+            ax.fill_between(np.arange(len(mean_agreements)),
+                          mean_agreements - std_agreements,
+                          mean_agreements + std_agreements,
+                          alpha=0.3, color=plt.cm.viridis(cmap_tone), label='\u00b11 Standard Deviation')
+            ymin, ymax = (mean_agreements - std_agreements).min(), (mean_agreements + std_agreements).max()
         else:
-            plt.show()
+            ymin, ymax = mean_agreements.min(), mean_agreements.max()
+
+    # labels/title
+    ax.set_ylabel('Cum. SA')
+    if add_title:
+        base = 'Sign Agreements Between Readout Weights and Activations'
+        if batch is not None:
+            base += f' (Batch {batch})'
+        ax.set_title(base)
+
+    # limits and grid
+    pad = max((ymax - ymin) * 0.05, 1e-6)
+    ax.set_ylim(ymin - pad, ymax + pad)
+    ax.set_xlim(0, len(df_output_weights)-1)
+    if add_grid:
+        ax.grid(True)
+
+    # legend outside (optional)
+    if show_legend:
+        leg = ax.legend(loc='upper left', bbox_to_anchor=(1.02, 1.0), borderaxespad=0.0)
+        fig.subplots_adjust(right=0.82)
+
+    # --- context strip below
+    contexts = df_ctxs.iloc[:,0].values
+    cax.imshow(contexts.reshape(1, -1),
+               aspect='auto',
+               cmap='viridis',
+               interpolation='nearest',
+               extent=[-0.5, len(df_output_weights) - 0.5, 0, 1],
+               origin='upper')
+    plt.subplots_adjust(hspace=0)
+    
+    cax.set_yticks([])
+    cax.set_xlabel('Trial Index (t)')
+
+    # context change lines on both axes
+    change_idxs = np.where(contexts[1:] != contexts[:-1])[0]
+    max_ctx = max(1, contexts.max())
+    if len(change_idxs) < 20:
+        for x in change_idxs:
+            color = plt.cm.viridis(contexts[x] / max_ctx)
+            ax.axvline(x=x, color='gray', linestyle='--', linewidth=2.0)
+            cax.axvline(x=x, color='gray', linestyle='--', linewidth=2.0)
+
+    if len(change_idxs) < 20:
+        xticks = np.unique(np.r_[0, change_idxs, len(df_output_weights)-1])
+    else:
+        xticks = list(range(0, len(df_output_weights), every_x_ticks))
+
+    cax.set_xticks(xticks)
+    cax.set_xticklabels(xticks)
+
+    # done
+    if folder_path:
+        suffix = f"_batch_{batch}" if batch is not None else "_mean"
+        terminate_plt(folder_path, "sign_agreements" + suffix)
+    else:
+        plt.show()
 
 # get timesteps
 def get_default_timesteps(args):
@@ -1398,7 +1653,7 @@ def generate_weight_plots(args, dfs, path):
     for name in ['First', 'Second']:
         plot_circular_rightvectors_singlebatch(df_output_weights, path, hidden_dim=args.hidden_dim,
                                                type=name, select_batch=args.select_batch, batch_size=args.batch_size, out_dim=args.out_dim)
-        plot_scatter_angular_diff_singlebatch(df_outboundaries, df_output_weights, path, hidden_dim=args.hidden_dim, 
+        plot_scatter_angular_diff_singlebatch(df_outboundaries, df_output_weights, df_ctxs, path, hidden_dim=args.hidden_dim, 
                                               type=name, select_batch=args.select_batch, batch_size=args.batch_size, out_dim=args.out_dim)
         
     # generate weight plots for heatmap and cumulative changes
@@ -1414,15 +1669,34 @@ def create_plot_dispatcher():
         'ctxs_acc': lambda args, dfs, path: plot_ctxs_acc(
             dfs['ctxs'].iloc[:, args.select_batch if args.select_batch is not None else 0],
             dfs['acc'].iloc[:, args.select_batch if args.select_batch is not None else 0],
-            path),
+            path,
+            add_cap=args.add_cap,
+        ),
+
+        'cosine_similarity_outb_out': lambda args, dfs, path:
+            plot_cosine_similarity(dfs['active_out_boundaries'], dfs['outputs'], dfs['ctxs'], path, name='outb_out_', select_timestep=args.select_timestep),
+        
+        'svd_ratio': lambda args, dfs, path: plot_svd_ratio(dfs['output_weights'], dfs['ctxs'], path, args.hidden_dim, select_batch=args.select_batch, single_batch=args.single_batch),
+        
+        'plot_scatter_angular_diff_singlebatch': lambda args, dfs, path: plot_scatter_angular_diff_singlebatch(dfs['active_out_boundaries'], dfs['output_weights'], dfs['ctxs'], path, args.hidden_dim, type='First', select_batch=args.select_batch, batch_size=args.batch_size, out_dim=args.out_dim),
+        
+        'plot_circular_rightvectors_singlebatch': lambda args, dfs, path: plot_circular_rightvectors_singlebatch(dfs['output_weights'], path, hidden_dim=args.hidden_dim,
+                                               type='First', select_batch=args.select_batch, batch_size=args.batch_size, out_dim=args.out_dim, add_title=False),
+
+        'plot_boundaries_singlebatch': lambda args, dfs, path: plot_boundaries_singlebatch(dfs['active_out_boundaries'], dfs['ctxs'], path, select_batch=args.select_batch, batch_size=args.batch_size, out_dim=args.out_dim, add_title=False, add_legend=True),
+        
+        'cumulative_sign_agreements': lambda args, dfs, path: compute_sign_agreements(
+            dfs['output_weights'], dfs['acts'], dfs['stimuli'], dfs['active_in_boundaries'], dfs['ctxs'], folder_path=path, batch=args.select_batch, hidden_dim=args.hidden_dim, batch_size=args.batch_size, out_dim=args.out_dim
+        ),
+
+        'plot_classification_angle_histogram': lambda args, dfs, path: plot_classification_angle_histogram(
+            dfs['acts'], dfs['active_out_boundaries'], dfs['active_in_boundaries'], dfs['ctxs'], folder_path=path, batch_size=args.batch_size, hidden_dim=args.hidden_dim
+        ),
 
         'vs': lambda args, dfs, path: (
             plot_vs(dfs['vs'], path),
             plot_vs_heatmap(dfs['vs'], path)
         ),
-
-        'cosine_similarity_outb_out': lambda args, dfs, path:
-            plot_cosine_similarity(dfs['active_out_boundaries'], dfs['outputs'], dfs['ctxs'], path, name='outb_out_', select_timestep=args.select_timestep),
         
         'stim_out': lambda args, dfs, path: [
             plot_angle_diff_histogram(dfs['stimuli'], dfs['outputs'], folder_path=path, timesteps=dfs['timesteps']),
@@ -1438,10 +1712,6 @@ def create_plot_dispatcher():
             dfs['stimuli'], dfs['outputs'],
             dfs['active_in_boundaries'], dfs['active_out_boundaries'],
             args.batch_size, path
-        ),
-
-        'cumulative_sign_agreements': lambda args, dfs, path: compute_sign_agreements(
-            dfs['output_weights'], dfs['acts'], dfs['stimuli'], dfs['active_in_boundaries'], dfs['ctxs'], folder_path=path, batch=args.select_batch, hidden_dim=args.hidden_dim, batch_size=args.batch_size, out_dim=args.out_dim
         ),
 
         'activation_matrix': lambda args, dfs, path: plot_activation_matrix(
@@ -1489,6 +1759,13 @@ def parse_data_args():
     parser.add_argument("--dpi", type=int, default=150, help="DPI for plots.")
     parser.add_argument("--bold_axes", default=False, type=bool, help="Make axes bold.")
     parser.add_argument("--grid", default=False, type=bool, help="Add grid to plots.")
+    parser.add_argument("--add_colorbar", default=False, type=bool, help="Add colorbar to plots.")
+    parser.add_argument("--add_legend", default=False, type=bool, help="Add legend to plots.")
+    parser.add_argument("--add_title", default=False, type=bool, help="Add title to plots.")
+    parser.add_argument("--cmap_tone", default=0.5, type=float, help="Tone of cmap for plots.")
+    parser.add_argument("--add_cap", default=False, type=bool, help="Whether or not to add performance cap.")
+    parser.add_argument("--add_grid", default=True, type=bool, help="Whether or not to add grid to plots.")
+    parser.add_argument("--single_batch", default=False, type=bool, help="Whether or not to plot a single batch.")
     return parser.parse_args()
 
 # --- Main Plot Runner ---

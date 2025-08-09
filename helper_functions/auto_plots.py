@@ -16,6 +16,7 @@ from sklearn.preprocessing import StandardScaler
 from sklearn.model_selection import train_test_split
 from sklearn.metrics import accuracy_score, classification_report
 from scipy.stats import mode
+from matplotlib.ticker import MaxNLocator, FixedLocator, FuncFormatter
 
 # defining functions
 def use_latex():
@@ -1932,7 +1933,7 @@ def plot_eigenspectrum(acts_df_batch, df_diff_rew, df_ctxs, T, hidden_dim,
                       folder_path=None, batch_size=256,
                       cmap=plt.cm.viridis, show_legend=False,
                       every_x_ticks=200, select_batch=None,
-                      add_title=False, add_std=False, add_ci=True, cmap_tone=0.5):
+                      add_title=False, add_std=False, add_ci=True, cmap_tone=0.5, add_grid=False, ymin_limit=None, ymax_limit=None):
 
     use_latex()
 
@@ -2076,19 +2077,532 @@ def plot_eigenspectrum(acts_df_batch, df_diff_rew, df_ctxs, T, hidden_dim,
 
     # Limits
     pad = max((ymax - ymin) * 0.05, 1e-6)
-    ax.set_ylim(ymin - pad, ymax + pad)
+
+    if ymin_limit is None:
+        ymin_limit = ymin - pad
+    if ymax_limit is None:
+        ymax_limit = ymax + pad
+
+    ax.set_ylim(ymin_limit, ymax_limit)
     ax.set_xlim(-0.5, num_blocks - 0.5)
-    ax.grid(True)
+
+    if add_grid:
+        ax.grid(True)
 
     if show_legend:
         ax.legend(loc='upper left', bbox_to_anchor=(1.02, 1.0), borderaxespad=0.0)
         fig.subplots_adjust(right=0.82)
 
     if folder_path:
-        suffix = f"_batch_{select_batch}" if select_batch is not None else "_mean" + "_T" + str(T) + "_add_ci" + str(add_ci)
+        suffix = f"_batch_{select_batch}" if select_batch is not None else "_mean" + "_T" + str(T) + "_add_ci" + str(add_ci) + "_add_std" + str(add_std)
         terminate_plt(folder_path, "eigenspectrum" + suffix)
     else:
         plt.show()
+
+# plot cosine similarity between eigenspectrum and singular vectors
+def plot_cs_eigen_sv(acts_df_batch, df_diff_rew, df_ctxs, df_output_weights, T, hidden_dim, out_dim,
+                     folder_path=None, batch_size=256, show_legend=False,
+                     every_x_ticks=200, select_batch=None,
+                     add_title=False, add_std=False, add_ci=True, cmap_tone=0.7, add_grid=False):
+
+    use_latex()
+
+    # Convert to NumPy
+    arr_acts = acts_df_batch.to_numpy()
+    arr_diff_rew = df_diff_rew.to_numpy()
+    contexts = df_ctxs.iloc[:, 0].values
+
+    steps = arr_diff_rew.shape[0]
+    num_batches = arr_diff_rew.shape[1]
+    num_blocks = steps // T
+
+    # Infer shape
+    if arr_acts.shape[0] == steps * num_batches and arr_acts.shape[1] == hidden_dim:
+        acts_3d = arr_acts.reshape(steps, num_batches, hidden_dim)
+    elif arr_acts.shape[0] == steps and arr_acts.shape[1] == hidden_dim * num_batches:
+        acts_3d = arr_acts.reshape(steps, num_batches, hidden_dim)
+    else:
+        raise ValueError(f"Unexpected acts_df_batch shape {arr_acts.shape} "
+                        f"for steps={steps}, B={num_batches}, H={hidden_dim}")
+
+    # Block x-axis in block numbers
+    block_x = np.arange(num_blocks)
+
+    # Layout
+    fig = plt.figure(figsize=(10, 4))
+    gs = fig.add_gridspec(nrows=2, ncols=1, height_ratios=[6, 0.9], hspace=0)
+    ax = fig.add_subplot(gs[0, 0])
+    cax = fig.add_subplot(gs[1, 0], sharex=ax)
+    ax.tick_params(axis='x', which='both', labelbottom=False)
+
+    # Create custom colormap from specified tone
+    custom_cmap = plt.cm.viridis(np.linspace(cmap_tone-0.2, cmap_tone+0.2, 256))
+    custom_cmap = mpl.colors.ListedColormap(custom_cmap)
+
+    if select_batch is not None:
+        # Single batch analysis
+        b = select_batch
+        acts = acts_3d[:, b, :]
+        delta = arr_diff_rew[:, b]
+        weights = df_output_weights.values.reshape(-1, num_batches, hidden_dim, out_dim)[:, b, :, :]
+
+        cosine_sims = []
+        for t in range(num_blocks):
+            phi = acts[t*T:(t+1)*T]
+            d = delta[t*T:(t+1)*T]
+            W = (phi * d[:, None]).T @ phi / T
+            W = 0.5 * (W + W.T)
+            
+            vals, vecs = np.linalg.eigh(W)
+            idx = np.argmax(np.abs(vals))
+            v = vecs[:, idx]
+            v = v / np.linalg.norm(v)
+            
+            U, _, _ = np.linalg.svd(weights[t*T], full_matrices=False)
+            sv = U[:, 0]
+            
+            cosine_sims.append(np.abs(np.dot(v, sv)))
+            
+        ax.plot(block_x, cosine_sims, color=custom_cmap(0.5))
+        ymin, ymax = min(cosine_sims), max(cosine_sims)
+
+    else:
+        # All batches analysis
+        all_batch_cosines = []
+        for b in range(num_batches):
+            acts = acts_3d[:, b, :]
+            delta = arr_diff_rew[:, b]
+            weights = df_output_weights.values.reshape(-1, num_batches, hidden_dim, out_dim)[:, b, :, :]
+            
+            batch_cosines = []
+            for t in range(num_blocks):
+                phi = acts[t*T:(t+1)*T]
+                d = delta[t*T:(t+1)*T]
+                W = (phi * d[:, None]).T @ phi / T
+                W = 0.5 * (W + W.T)
+                
+                vals, vecs = np.linalg.eigh(W)
+                idx = np.argmax(np.abs(vals))
+                v = vecs[:, idx]
+                v = v / np.linalg.norm(v)
+                
+                U, _, _ = np.linalg.svd(weights[t*T], full_matrices=False)
+                sv = U[:, 0]
+                
+                batch_cosines.append(np.abs(np.dot(v, sv)))
+            all_batch_cosines.append(batch_cosines)
+
+        all_batch_cosines = np.array(all_batch_cosines)
+        mean_cosines = np.mean(all_batch_cosines, axis=0)
+        std_cosines = np.std(all_batch_cosines, axis=0)
+        sem_cosines = std_cosines / np.sqrt(num_batches)
+        ci_cosines = 1.96 * sem_cosines
+
+        ax.plot(block_x, mean_cosines, color=custom_cmap(0.5), label='Mean')
+        if add_std:
+            ax.fill_between(block_x, 
+                          mean_cosines - std_cosines,
+                          mean_cosines + std_cosines,
+                          color=custom_cmap(0.5), alpha=0.2)
+        elif add_ci:
+            ax.fill_between(block_x,
+                          mean_cosines - ci_cosines,
+                          mean_cosines + ci_cosines,
+                          color=custom_cmap(0.5), alpha=0.2)
+
+        if add_std:
+            ymin = (mean_cosines - std_cosines).min()
+            ymax = (mean_cosines + std_cosines).max()
+        elif add_ci:
+            ymin = (mean_cosines - ci_cosines).min()
+            ymax = (mean_cosines + ci_cosines).max()
+        else:
+            ymin = mean_cosines.min()
+            ymax = mean_cosines.max()
+
+    # Context bar
+    context_blocks = contexts[:num_blocks*T].reshape(num_blocks, T)
+    block_modes = mode(context_blocks, axis=1)[0].flatten()
+
+    cax.imshow(block_modes.reshape(1, -1),
+               aspect='auto',
+               cmap='viridis',
+               interpolation='nearest',
+               extent=[-0.5, num_blocks - 0.5, 0, 1],
+               origin='upper')
+
+    cax.set_yticks([])
+    cax.set_xlabel('Block Index')
+
+    # Context change lines
+    change_idxs = np.where(block_modes[1:] != block_modes[:-1])[0]
+    if len(change_idxs) < 20:
+        for x in change_idxs:
+            ax.axvline(x=x+0.5, color='gray', linestyle='--', linewidth=2.0)
+            cax.axvline(x=x+0.5, color='gray', linestyle='--', linewidth=2.0)
+
+    if len(change_idxs) < 20:
+        xticks = np.unique(np.r_[0, change_idxs+1, num_blocks-1])
+    else:
+        xticks = list(range(0, num_blocks, every_x_ticks))
+    cax.set_xticks(xticks)
+    cax.set_xticklabels(xticks)
+
+    # Reference line at 0.637
+    ax.axhline(y=0.1, color='gray', linestyle='--', label='Random Alignment')
+
+    # Limits and labels
+    pad = max((ymax - ymin) * 0.05, 1e-6)
+    ax.set_ylim(0, 1)
+    ax.set_xlim(-0.5, num_blocks - 0.5)
+    ax.set_ylabel('|CS|')
+    ax.set_yticks(list(ax.get_yticks()))
+
+    if add_grid:
+        ax.grid(True)
+    else:
+        ax.axhline(y=0.5, color='gray', linestyle='--')
+
+    if show_legend:
+        ax.legend()
+
+    if add_title:
+        ax.set_title('PC vs. Top Left-Singular Vector Alignment')
+
+    if folder_path:
+        suffix = f"_batch_{select_batch}" if select_batch is not None else "_mean" + "_T" + str(T) + "_add_ci" + str(add_ci) + "_add_std" + str(add_std)
+        terminate_plt(folder_path, "eigen_sv_cs" + suffix)
+    else:
+        plt.show()
+
+# plot eigenvalue sums across blocks
+def plot_mu(acts_df_batch, df_diff_rew, df_gamma, df_lr, df_ctxs, T, hidden_dim,
+            folder_path=None, batch_size=256, show_legend=True,
+            every_x_ticks=200, select_batch=None,
+            add_title=False, add_std=False, add_ci=True, cmap_tone=0.3, add_grid=False
+            , cmap=plt.cm.viridis, ymin_limit=None, ymax_limit=None):
+
+    use_latex()
+
+    # Convert to NumPy
+    arr_acts = acts_df_batch.to_numpy()
+    arr_diff_rew = df_diff_rew.to_numpy()
+    contexts = df_ctxs.iloc[:, 0].values
+    gamma = df_gamma.values.reshape(-1)
+    lr = df_lr.values.reshape(-1)
+
+    steps = arr_diff_rew.shape[0]
+    num_batches = arr_diff_rew.shape[1]
+    num_blocks = steps // T
+
+    # Infer shape
+    if arr_acts.shape[0] == steps * num_batches and arr_acts.shape[1] == hidden_dim:
+        acts_3d = arr_acts.reshape(steps, num_batches, hidden_dim)
+    elif arr_acts.shape[0] == steps and arr_acts.shape[1] == hidden_dim * num_batches:
+        acts_3d = arr_acts.reshape(steps, num_batches, hidden_dim)
+    else:
+        raise ValueError(f"Unexpected acts_df_batch shape {arr_acts.shape} "
+                        f"for steps={steps}, B={num_batches}, H={hidden_dim}")
+
+    # Layout
+    fig = plt.figure(figsize=(10, 4))
+    gs = fig.add_gridspec(nrows=2, ncols=1, height_ratios=[6, 0.9], hspace=0)
+    ax = fig.add_subplot(gs[0, 0])
+    cax = fig.add_subplot(gs[1, 0], sharex=ax)
+    ax.tick_params(axis='x', which='both', labelbottom=False)
+
+    # Create custom colormap
+    colors = [cmap(cmap_tone), cmap(cmap_tone-0.2)]  # Two distinct colors for eigenvalues
+    
+    if select_batch is not None:
+        # Single batch analysis
+        b = select_batch
+        acts = acts_3d[:, b, :]
+        delta = arr_diff_rew[:, b]
+        
+        start_sums = np.zeros((num_blocks, 2))
+        for t in range(num_blocks):
+            phi = acts[t*T:(t+1)*T]
+            d = delta[t*T:(t+1)*T]
+            W = (phi * d[:, None]).T @ phi / T
+            W = 0.5 * (W + W.T)
+            
+            #vals, _ = np.linalg.eigh(W)
+            #sorted_idx = np.argsort(np.abs(vals))[::-1]
+            #vals = vals[sorted_idx][:2]
+            
+            #t0 = t * T
+            #start_sums[t] = gamma[t0] + lr[t0] * vals
+            vals, _ = np.linalg.eigh(W)
+            idx = np.argsort(vals)[::-1]   # by λ (not abs)
+            lam_top = vals[idx][:2]
+            t0 = t * T
+            mu_top = gamma[t0] + lr[t0] * lam_top
+
+            start_sums[t] = mu_top
+
+
+        for i in range(2):
+            ax.plot(range(num_blocks), start_sums[:, i], color=colors[i], 
+                   label=f'|λ|_{i+1}')
+        ymin, ymax = start_sums.min(), start_sums.max()
+
+    else:
+        # All batches analysis
+        all_batch_sums = np.zeros((num_batches, num_blocks, 2))
+        for b in range(num_batches):
+            acts = acts_3d[:, b, :]
+            delta = arr_diff_rew[:, b]
+            
+            for t in range(num_blocks):
+                phi = acts[t*T:(t+1)*T]
+                d = delta[t*T:(t+1)*T]
+                W = (phi * d[:, None]).T @ phi / T
+                W = 0.5 * (W + W.T)
+                
+                #vals, _ = np.linalg.eigh(W)
+                #sorted_idx = np.argsort(np.abs(vals))[::-1]
+                #vals = vals[sorted_idx][:2]
+                
+                #t0 = t * T
+                #all_batch_sums[b, t] = gamma[t0] + lr[t0] * vals
+                vals, _ = np.linalg.eigh(W)
+                idx = np.argsort(vals)[::-1]   # by λ (not abs)
+                lam_top = vals[idx][:2]
+                t0 = t * T
+                mu_top = gamma[t0] + lr[t0] * lam_top
+
+                all_batch_sums[b, t] = mu_top
+
+        mean_sums = np.mean(all_batch_sums, axis=0)
+        std_sums = np.std(all_batch_sums, axis=0)
+        sem_sums = std_sums / np.sqrt(num_batches)
+        ci_sums = 1.96 * sem_sums
+
+        for i in range(2):
+            ax.plot(range(num_blocks), mean_sums[:, i], color=colors[i], 
+                   label=f'|λ|_{i+1}')
+            if add_std:
+                ax.fill_between(range(num_blocks),
+                              mean_sums[:, i] - std_sums[:, i],
+                              mean_sums[:, i] + std_sums[:, i],
+                              color=colors[i], alpha=0.2)
+            elif add_ci:
+                ax.fill_between(range(num_blocks),
+                              mean_sums[:, i] - ci_sums[:, i],
+                              mean_sums[:, i] + ci_sums[:, i],
+                              color=colors[i], alpha=0.2)
+
+        if add_std:
+            ymin = (mean_sums - std_sums).min()
+            ymax = (mean_sums + std_sums).max()
+        elif add_ci:
+            ymin = (mean_sums - ci_sums).min()
+            ymax = (mean_sums + ci_sums).max()
+        else:
+            ymin = mean_sums.min()
+            ymax = mean_sums.max()
+
+    # Context bar
+    context_blocks = contexts[:num_blocks*T].reshape(num_blocks, T)
+    block_modes = mode(context_blocks, axis=1)[0].flatten()
+
+    cax.imshow(block_modes.reshape(1, -1),
+               aspect='auto',
+               cmap='viridis',
+               interpolation='nearest',
+               extent=[-0.5, num_blocks - 0.5, 0, 1],
+               origin='upper')
+
+    cax.set_yticks([])
+    cax.set_xlabel('Block Index')
+
+    # Context change lines
+    change_idxs = np.where(block_modes[1:] != block_modes[:-1])[0]
+    if len(change_idxs) < 20:
+        for x in change_idxs:
+            ax.axvline(x=x+0.5, color='gray', linestyle='--', linewidth=2.0)
+            cax.axvline(x=x+0.5, color='gray', linestyle='--', linewidth=2.0)
+
+    if len(change_idxs) < 20:
+        xticks = np.unique(np.r_[0, change_idxs+1, num_blocks-1])
+    else:
+        xticks = list(range(0, num_blocks, every_x_ticks))
+    cax.set_xticks(xticks)
+    cax.set_xticklabels(xticks)
+
+    # Limits and labels
+    pad = max((ymax - ymin) * 0.05, 1e-6)
+
+    if ymin_limit is None:
+        ymin_limit = ymin - pad
+    if ymax_limit is None:
+        ymax_limit = ymax + pad
+    ax.set_ylim(ymin_limit, ymax_limit)
+
+    ax.set_xlim(-0.5, num_blocks - 0.5)
+    ax.set_ylabel(r'$\mu_i$')
+
+    if add_grid:
+        ax.grid(True)
+    else:
+        ax.axhline(y=1.000, color='gray', linestyle='--')
+
+    if show_legend:
+        ax.legend()
+
+    if add_title:
+        ax.set_title('Block-Start Sums of Top Two Eigenvalues')
+
+    if folder_path:
+        suffix = f"_batch_{select_batch}" if select_batch is not None else "_mean" + "_T" + str(T) + "_add_ci" + str(add_ci) + "_add_std" + str(add_std)
+        terminate_plt(folder_path, "mu_plot" + suffix)
+    else:
+        plt.show()
+    return mean_sums, std_sums, ci_sums
+
+# def plot norm_mu dependence
+def plot_norm_mu_dependence(acts_df_batch, df_diff_rew, df_gamma, df_lr, df_output_weights, df_ctxs, T, hidden_dim,
+                          folder_path=None, batch_size=256, show_legend=True,
+                          every_x_ticks=200, select_batch=None,
+                          add_title=False, add_std=False, add_ci=True, cmap_tone=0.7, add_grid=False,
+                          cmap=plt.cm.viridis, add_legend=False):
+    """Plot dependence of weight norm changes on mu values"""
+    use_latex()
+
+    # Convert to NumPy
+    arr_acts = acts_df_batch.to_numpy()
+    arr_diff_rew = df_diff_rew.to_numpy()
+    arr_weights = df_output_weights.to_numpy().reshape(-1, batch_size, hidden_dim, 2)
+    contexts = df_ctxs.iloc[:, 0].values
+    gamma = df_gamma.values.reshape(-1)
+    lr = df_lr.values.reshape(-1)
+
+    steps = arr_diff_rew.shape[0]
+    num_batches = batch_size
+    num_blocks = steps // T
+
+    # Infer shape
+    if arr_acts.shape[0] == steps * num_batches and arr_acts.shape[1] == hidden_dim:
+        acts_3d = arr_acts.reshape(steps, num_batches, hidden_dim)
+    elif arr_acts.shape[0] == steps and arr_acts.shape[1] == hidden_dim * num_batches:
+        acts_3d = arr_acts.reshape(steps, num_batches, hidden_dim)
+    else:
+        raise ValueError(f"Unexpected acts_df_batch shape {arr_acts.shape} "
+                        f"for steps={steps}, B={num_batches}, H={hidden_dim}")
+
+    # Layout
+    fig = plt.figure(figsize=(10, 6))
+    ax = plt.gca()
+
+    # Compute running average window size
+    window_size = T // 10
+
+    if select_batch is not None:
+        # Single batch analysis
+        b = select_batch
+        acts = acts_3d[:, b, :]
+        delta = arr_diff_rew[:, b]
+        weights = arr_weights[:, b, :]
+        weight_norms = np.linalg.norm(weights, axis=2)
+
+        mu_values = np.zeros(num_blocks)
+        norm_changes = np.zeros(num_blocks)
+
+        for t in range(num_blocks):
+            # Compute mu
+            phi = acts[t*T:(t+1)*T]
+            d = delta[t*T:(t+1)*T]
+            W = (phi * d[:, None]).T @ phi / T
+            W = 0.5 * (W + W.T)
+            
+            vals, _ = np.linalg.eigh(W)
+            idx = np.argsort(vals)[::-1]
+            lam_max = vals[idx][0]
+            t0 = t * T
+            mu_values[t] = gamma[t0] + lr[t0] * lam_max
+
+            # Compute norm changes
+            if t < num_blocks - 1:
+                block_norms = weight_norms[t*T:(t+1)*T]
+                start_avg = np.mean(block_norms[:window_size])
+                end_avg = np.mean(block_norms[-window_size:])
+                norm_changes[t] = (end_avg - start_avg) / start_avg
+
+        X = mu_values[:-1]
+        y = norm_changes[:-1]
+
+    else:
+        # All batches analysis
+        mu_values = np.zeros((num_batches, num_blocks))
+        norm_changes = np.zeros((num_batches, num_blocks))
+
+        for b in range(num_batches):
+            acts = acts_3d[:, b, :]
+            delta = arr_diff_rew[:, b]
+            weights = arr_weights[:, b, :]
+            weight_norms = np.linalg.norm(weights, axis=2)
+
+            for t in range(num_blocks):
+                # Compute mu
+                phi = acts[t*T:(t+1)*T]
+                d = delta[t*T:(t+1)*T]
+                W = (phi * d[:, None]).T @ phi / T
+                W = 0.5 * (W + W.T)
+                
+                vals, _ = np.linalg.eigh(W)
+                idx = np.argsort(vals)[::-1]
+                lam_max = vals[idx][0]
+                t0 = t * T
+                mu_values[b, t] = gamma[t0] + lr[t0] * lam_max
+
+                # Compute norm changes
+                if t < num_blocks - 1:
+                    block_norms = weight_norms[t*T:(t+1)*T]
+                    start_avg = np.mean(block_norms[:window_size])
+                    end_avg = np.mean(block_norms[-window_size:])
+                    norm_changes[b, t] = (end_avg - start_avg) / start_avg
+
+        X = mu_values[:, :-1].flatten()
+        y = norm_changes[:, :-1].flatten()
+
+    # Split points based on y values
+    positive_mask = y > 0
+    ax.scatter(X[positive_mask], y[positive_mask], alpha=0.5, 
+              color=cmap(cmap_tone), label=r'$\Delta L_2(W) \geq 0$')
+    ax.scatter(X[~positive_mask], y[~positive_mask], alpha=0.5,
+              color=cmap(cmap_tone-0.4), label=r'$\Delta L_2(W) < 0$')
+    # Fit linear regression
+    reg = np.polyfit(X, y, 1)
+    reg_line = np.poly1d(reg)
+    x_zero = -reg[1]/reg[0] if reg[0] != 0 else 0  # Find x where y=0: ax + b = 0 -> x = -b/a
+    
+    # Plot regression line and zero crossing
+    x_range = np.linspace(X.min(), X.max(), 100)
+    ax.plot(x_range, reg_line(x_range), '--', color='k', alpha=0.8)
+    ax.axvline(x=x_zero, color='gray', linestyle='--', alpha=0.5)
+    ax.axhline(y=0, color='gray', linestyle='--', alpha=0.5)
+
+    # Labels and formatting
+    ax.set_xlabel(r'$\mu_{\mathrm{max}}$')
+    ax.set_ylabel(r'$\Delta L_2(W)$')
+    
+    if add_title:
+        ax.set_title('Weight Norm Changes vs Maximum Eigenvalue Sum')
+    
+    if add_grid:
+        ax.grid(True)
+        
+    if add_legend:
+        ax.legend()
+
+    if folder_path:
+        suffix = f"_batch_{select_batch}_window_{T}" if select_batch is not None else "_mean_window_" + str(T)
+        terminate_plt(folder_path, "norm_mu_dependence" + suffix)
+    else:
+        plt.show()
+
+    return mu_values, norm_changes
 
 # get timesteps
 def get_default_timesteps(args):
@@ -2122,7 +2636,9 @@ def load_datasets(args):
         'output_weights_iter': "output_weights_iter",
         'acts_iter': "acts_iter",
         'rewards_iter': "rewards_iter",
-        'vs_iter': "vs_iter"
+        'vs_iter': "vs_iter",
+        'gammas_iter': "gammas_iter",
+        'lrs_iter': "lrs_iter"
     }
 
     # Load iteration-specific accuracy files if iter argument exists
@@ -2228,13 +2744,22 @@ def create_plot_dispatcher():
             #plot_vs_heatmap(dfs['vs'], path)
         ),
         
-        'weight_norms': lambda args, dfs, path: plot_weight_norms(dfs['output_weights'], dfs['ctxs'], path, args.hidden_dim, select_batch=args.select_batch, batch_size=args.batch_size, out_dim=args.out_dim),
+        'weight_norms': lambda args, dfs, path: plot_weight_norms(dfs['output_weights'], dfs['ctxs'], path, args.hidden_dim, select_batch=args.select_batch, batch_size=args.batch_size, out_dim=args.out_dim, cmap_tone=args.cmap_tone),
         
-        'svd_first_second': lambda args, dfs, path: plot_svd_first_second(dfs['output_weights'], dfs['ctxs'], path, args.hidden_dim, select_batch=args.select_batch, batch_size=args.batch_size, out_dim=args.out_dim),
+        'svd_first_second': lambda args, dfs, path: plot_svd_first_second(dfs['output_weights'], dfs['ctxs'], path, args.hidden_dim, select_batch=args.select_batch, batch_size=args.batch_size, out_dim=args.out_dim, cmap_tone=args.cmap_tone),
         
-        'eigenspectrum': lambda args, dfs, path: plot_eigenspectrum(dfs['acts'], dfs['diff_rew'], dfs['ctxs'], T=args.window_size, hidden_dim=args.hidden_dim, folder_path=path, select_batch=args.select_batch, show_legend=False, add_ci=args.add_ci, add_std=args.add_std),
-        'eigenspectrum_iter': lambda args, dfs, path: plot_eigenspectrum(dfs['acts_iter_'+str(args.iter)], dfs['diff_rew_iter_'+str(args.iter)], dfs['ctxs'], T=args.window_size, hidden_dim=args.hidden_dim, folder_path=path, select_batch=args.select_batch, show_legend=False, add_ci=args.add_ci, add_std=args.add_std),
+        'eigenspectrum': lambda args, dfs, path: plot_eigenspectrum(dfs['acts'], dfs['diff_rew'], dfs['ctxs'], T=args.window_size, hidden_dim=args.hidden_dim, folder_path=path, add_grid=args.add_grid, select_batch=args.select_batch, show_legend=False, add_ci=args.add_ci, add_std=args.add_std, cmap_tone=args.cmap_tone),
         
+        'eigenspectrum_iter': lambda args, dfs, path: plot_eigenspectrum(dfs['acts_iter_'+str(args.iter)], dfs['diff_rew_iter_'+str(args.iter)], dfs['ctxs'], T=args.window_size, add_grid=args.add_grid, hidden_dim=args.hidden_dim, folder_path=path, select_batch=args.select_batch, show_legend=False, add_ci=args.add_ci, add_std=args.add_std),
+        
+        'eigen_sv_cs': lambda args, dfs, path: plot_cs_eigen_sv(dfs['acts'], dfs['diff_rew'], dfs['ctxs'], dfs['output_weights'], args.window_size, args.hidden_dim, args.out_dim, folder_path=path, add_grid=args.add_grid, select_batch=args.select_batch, show_legend=False, add_ci=args.add_ci, add_std=args.add_std),
+        
+        'plot_mu': lambda args, dfs, path: plot_mu(dfs['acts'], dfs['diff_rew'], dfs['gammas'], dfs['lrs'], dfs['ctxs'], T=args.window_size, hidden_dim=args.hidden_dim, folder_path=path, add_grid=args.add_grid, select_batch=args.select_batch, show_legend=False, add_ci=args.add_ci, add_std=args.add_std, cmap_tone=args.cmap_tone, ymin_limit=args.ymin_limit, ymax_limit=args.ymax_limit),
+
+        'plot_mu_iter': lambda args, dfs, path: plot_mu(dfs['acts_iter_'+str(args.iter)], dfs['diff_rew_iter_'+str(args.iter)], dfs['gammas_iter_'+str(args.iter)], dfs['lrs_iter_'+str(args.iter)], dfs['ctxs'], T=args.window_size, hidden_dim=args.hidden_dim, folder_path=path, add_grid=args.add_grid, select_batch=args.select_batch, show_legend=False, add_ci=args.add_ci, add_std=args.add_std, cmap_tone=args.cmap_tone, ymin_limit=args.ymin_limit, ymax_limit=args.ymax_limit),
+        
+        'plot_norm_mu_dependence': lambda args, dfs, path: plot_norm_mu_dependence(dfs['acts'], dfs['diff_rew'], dfs['gammas'], dfs['lrs'], dfs['output_weights'], dfs['ctxs'], T=args.window_size, hidden_dim=args.hidden_dim, folder_path=path, add_grid=args.add_grid, select_batch=args.select_batch, show_legend=False, add_ci=args.add_ci, add_std=args.add_std, cmap_tone=args.cmap_tone, add_legend=args.add_legend),
+
         'stim_out': lambda args, dfs, path: [
             plot_angle_diff_histogram(dfs['stimuli'], dfs['outputs'], folder_path=path, timesteps=dfs['timesteps']),
             plot_polar_hist_angle_diff(dfs['stimuli'], dfs['outputs'], dfs['timesteps'], folder_path=path),
@@ -2296,18 +2821,20 @@ def parse_data_args():
     parser.add_argument("--dpi", type=int, default=150, help="DPI for plots.")
     parser.add_argument("--bold_axes", default=False, type=bool, help="Make axes bold.")
     parser.add_argument("--grid", default=False, type=bool, help="Add grid to plots.")
-    parser.add_argument("--add_colorbar", default=False, type=bool, help="Add colorbar to plots.")
-    parser.add_argument("--add_legend", default=False, type=bool, help="Add legend to plots.")
-    parser.add_argument("--add_title", default=False, type=bool, help="Add title to plots.")
     parser.add_argument("--cmap_tone", default=0.5, type=float, help="Tone of cmap for plots.")
-    parser.add_argument("--add_cap", default=False, type=bool, help="Whether or not to add performance cap.")
-    parser.add_argument("--add_grid", default=True, type=bool, help="Whether or not to add grid to plots.")
+    parser.add_argument('--add_grid', dest='add_grid', action='store_true', help="Add grid to plots.")
+    parser.add_argument('--add_cap', dest='add_cap', action='store_true', help="Add performance cap to plots.")
+    parser.add_argument('--add_colorbar', dest='add_colorbar', action='store_true', help="Add colorbar to plots.")
+    parser.add_argument('--add_legend', dest='add_legend', action='store_true', help="Add legend to plots.")
+    parser.add_argument('--add_title', dest='add_title', action='store_true', help="Add title to plots.")
     parser.add_argument("--single_batch", default=False, type=bool, help="Whether or not to plot a single batch.")
     parser.add_argument("--iter", default=None, type=int, help="Iteration to plot.")
     parser.add_argument("--window_size", default=20, type=int, help="Window size for reward prediction error.")
-    parser.add_argument("--add_ci", default=False, type=bool, help="Whether or not to add confidence interval to eigenspectrum.")
-    parser.add_argument("--add_std", default=False, type=bool, help="Whether or not to add standard deviation to eigenspectrum.")
-    parser.add_argument("--add_stabilization_line", default=False, type=bool, help="Whether or not to add stabilization line to reward prediction error.")
+    parser.add_argument('--add_ci', dest='add_ci', action='store_true')
+    parser.add_argument('--add_std', dest='add_std', action='store_true')
+    parser.add_argument('--add_stabilization_line', dest='add_stabilization_line', action='store_true')
+    parser.add_argument('--ymin_limit', default=None, type=float, help="Minimum y-axis limit.")
+    parser.add_argument('--ymax_limit', default=None, type=float, help="Maximum y-axis limit.")
     return parser.parse_args()
 
 # --- Main Plot Runner ---
@@ -2338,7 +2865,11 @@ def generate_plots():
                     fn(args, dfs, folder_path)
                 break
             elif plot_type in PLOT_DISPATCH:
-                PLOT_DISPATCH[plot_type](args, dfs, folder_path)
+                if plot_type == 'plot_mu_iter':
+                    mean_sums, _, _ = PLOT_DISPATCH['plot_mu_iter'](args, dfs, folder_path)
+                    return mean_sums
+                else:
+                    PLOT_DISPATCH[plot_type](args, dfs, folder_path)
 
         # Handle filename-specific plots
         for name in args.filenames:

@@ -59,7 +59,7 @@ def plot_basic(df, use_latex = True):
 def terminate_plt(folder_path, plot_type:str):
     plt.tight_layout()
     if folder_path:
-        plt.savefig(folder_path+"/"+plot_type+".png", bbox_inches='tight')
+        plt.savefig(folder_path+"/"+plot_type+".pdf", bbox_inches='tight')
     plt.close()
 
 # get the number of subplots for a list
@@ -628,40 +628,13 @@ def plot_rpe(df_diff_rew, df_ctxs, window_size, folder_path=None, cmap=plt.cm.vi
              add_title=False, add_std=True, show_legend=True, cmap_tone=0.5, add_stabilization_line=False):
     """Plot reward prediction error and change frequency analysis"""
     use_latex()
-    
-    # Calculate windows and frequencies
-    n_windows = len(df_diff_rew) // window_size
-    n_batches = df_diff_rew.shape[1]
-    all_frequencies = np.zeros((n_batches, n_windows))
-    window_starts = []
 
-    # Calculate frequencies per window for each batch
-    for batch in range(n_batches):
-        for i in range(n_windows):
-            start_idx = i * window_size
-            end_idx = (i + 1) * window_size
-            window_data = df_diff_rew.iloc[start_idx:end_idx, batch]
-            
-            # Count sign changes in window
-            diff_changes = np.diff(np.sign(window_data))
-            changes_count = np.sum(diff_changes != 0)
-            all_frequencies[batch, i] = changes_count / window_size
-            
-            if batch == 0:  # Only need to store once
-                window_starts.append(start_idx)
-
-    # Calculate statistics across batches
-    mean_frequencies = np.mean(all_frequencies, axis=0)
-    std_frequencies = np.std(all_frequencies, axis=0)
-
-    # Find stabilization point
-    freq_diff = np.abs(np.diff(mean_frequencies))
-    threshold = 0.25 * np.std(freq_diff)
-    stable_idx = np.where(freq_diff < threshold)[0]
-    stabilization_point = window_starts[stable_idx[0]] if len(stable_idx) > 0 else None
+    # Calculate mean and std across batches
+    mean_signal = df_diff_rew.mean(axis=1)
+    std_signal = df_diff_rew.std(axis=1)
 
     # Create figure with main plot and context strip
-    fig = plt.figure(figsize=(14, 4))
+    fig = plt.figure(figsize=(12, 4))
     gs = fig.add_gridspec(nrows=2, ncols=1, height_ratios=[6, 0.9], hspace=0)
     
     ax = fig.add_subplot(gs[0, 0])
@@ -670,28 +643,23 @@ def plot_rpe(df_diff_rew, df_ctxs, window_size, folder_path=None, cmap=plt.cm.vi
     # Make sure x-label from cax doesn't push things apart
     ax.tick_params(axis='x', which='both', labelbottom=False)
 
-    # Plot mean frequencies with error bands if requested
+    # Plot mean with error bands if requested
     if add_std:
-        ax.fill_between(window_starts,
-                       mean_frequencies - std_frequencies,
-                       mean_frequencies + std_frequencies,
-                       alpha=0.3, color=cmap(cmap_tone), 
+        ax.fill_between(range(len(mean_signal)),
+                       mean_signal - std_signal,
+                       mean_signal + std_signal,
+                       alpha=0.3, color=cmap(cmap_tone),
                        label='\u00b11 SD')
 
-    # Plot mean frequency line
-    ax.plot(window_starts, mean_frequencies, color=cmap(cmap_tone),
-            label='Mean Change Frequency', linewidth=2)
+    # Plot mean line
+    ax.plot(mean_signal, color=cmap(cmap_tone),
+            label='Mean RPE', linewidth=2)
 
-    # Plot example batch RPE
+    # Plot example batch RPE in stronger color
     example_batch = 0
     ax.plot(df_diff_rew.iloc[:, example_batch],
-            color=cmap(cmap_tone + 0.3), alpha=0.7,
+            color=cmap(0.3), alpha=0.7,
             label=f'Batch 0', linewidth=1)
-
-    # Add stabilization line if found
-    if stabilization_point and add_stabilization_line:
-        ax.axvline(x=stabilization_point, color='red', linestyle='--',
-                  linewidth=2, label=f'Frequency Stabilizes (t={stabilization_point})')
 
     # Labels and title
     ax.set_ylabel('$\delta_t$')
@@ -1558,7 +1526,7 @@ def plot_boundaries_singlebatch(df_outboundaries, df_ctxs, folder_path, batch_si
     unique_contexts = pd.unique(contexts)
     
     # Map first context to lightest color (0.9) and second to darkest (0.1)
-    color_values = [1.0, 0.0]
+    color_values = [0.0, 1.0]
     
     for i, vec in enumerate(unique_vectors):
         ax.quiver(0, 0, vec[0], vec[1],
@@ -1927,13 +1895,13 @@ def compute_sign_agreements(df_output_weights, df_acts, df_stimulus, df_inbounda
     else:
         plt.show()
 
-
 # plot eigenspectrum
 def plot_eigenspectrum(acts_df_batch, df_diff_rew, df_ctxs, T, hidden_dim,
                       folder_path=None, batch_size=256,
                       cmap=plt.cm.viridis, show_legend=False,
                       every_x_ticks=200, select_batch=None,
-                      add_title=False, add_std=False, add_ci=True, cmap_tone=0.5, add_grid=False, ymin_limit=None, ymax_limit=None):
+                      add_title=False, add_std=False, add_ci=True, cmap_tone=0.5, add_grid=False,
+                      ymin_limit=-1, ymax_limit=1):
 
     use_latex()
 
@@ -2084,6 +2052,8 @@ def plot_eigenspectrum(acts_df_batch, df_diff_rew, df_ctxs, T, hidden_dim,
         ymax_limit = ymax + pad
 
     ax.set_ylim(ymin_limit, ymax_limit)
+    # add yticks to ax
+    ax.set_yticks(list(ax.get_yticks()) + [-0.5, 0.5])
     ax.set_xlim(-0.5, num_blocks - 0.5)
 
     if add_grid:
@@ -2604,6 +2574,77 @@ def plot_norm_mu_dependence(acts_df_batch, df_diff_rew, df_gamma, df_lr, df_outp
 
     return mu_values, norm_changes
 
+# plot losses -- given a dict of losses in array, together with corresponding legends, plot them
+def plot_losses(losses: dict, legends: list, folder_path=None, add_title=False, add_grid=True, add_legend=True, small_font=14, medium_font=16, big_font=18):
+    use_latex()
+    fig, ax = plt.subplots(figsize=(10, 5))
+
+    cmap = plt.cm.viridis
+    colors = cmap(np.linspace(0.3, 0.5, len(losses)))
+    
+    # Plot each loss curve
+    for i, (key, loss) in enumerate(losses.items()):
+        ax.plot(loss, label=legends[i], color=colors[i], alpha=0.7)
+
+    if add_legend:
+        ax.legend(bbox_to_anchor=(1.05, 1), loc='upper left', fontsize=small_font)
+
+    if add_grid:
+        ax.grid(True)
+
+    # add gray line at y = 0.693 -- RANDOM bce loss
+    ax.axhline(y=0.693, color='gray', linestyle='--', alpha=0.5, label='Random BCE Loss')
+    
+    # put size of x and y ticks to medium_font
+    ax.tick_params(axis='both', which='major', labelsize=small_font)
+        
+    ax.set_xlabel('Iteration Index', fontsize=medium_font)
+    ax.set_ylabel('Loss', fontsize=medium_font)
+    
+    if add_title:
+        ax.set_title('Training Losses', fontsize=big_font)
+    
+    if folder_path:
+        terminate_plt(folder_path, "losses")
+    else:
+        plt.show()
+
+# plot losses -- given a dict of losses in array, together with corresponding legends, plot them
+def plot_accs(losses: dict, legends: list, folder_path=None, add_title=False, add_grid=True, add_legend=True, small_font=14, medium_font=16, big_font=18):
+    use_latex()
+    fig, ax = plt.subplots(figsize=(10, 5))
+
+    cmap = plt.cm.viridis
+    colors = cmap(np.linspace(0.3, 0.5, len(losses)))
+    
+    # Plot each loss curve
+    for i, (key, loss) in enumerate(losses.items()):
+        ax.plot(loss, label=legends[i], color=colors[i], alpha=0.7)
+
+    if add_legend:
+        ax.legend(bbox_to_anchor=(1.05, 1), loc='upper left', fontsize=small_font)
+
+    if add_grid:
+        ax.grid(True)
+
+    # add gray line at y = 0.693 -- RANDOM bce loss
+    ax.axhline(y=0.5, color='gray', linestyle='--')
+    ax.axhline(y=0.7, color='gray', linestyle='--')
+    
+    # put size of x and y ticks to medium_font
+    ax.tick_params(axis='both', which='major', labelsize=small_font)
+        
+    ax.set_xlabel('Iteration Index', fontsize=medium_font)
+    ax.set_ylabel('$\\text{acc}^{\\text{ema}}$', fontsize=medium_font)
+    
+    if add_title:
+        ax.set_title('Training Accuracy', fontsize=big_font)
+    
+    if folder_path:
+        terminate_plt(folder_path, "accs")
+    else:
+        plt.show()
+
 # get timesteps
 def get_default_timesteps(args):
     default_timesteps = [0, 300, 700, 1100]
@@ -2748,9 +2789,9 @@ def create_plot_dispatcher():
         
         'svd_first_second': lambda args, dfs, path: plot_svd_first_second(dfs['output_weights'], dfs['ctxs'], path, args.hidden_dim, select_batch=args.select_batch, batch_size=args.batch_size, out_dim=args.out_dim, cmap_tone=args.cmap_tone),
         
-        'eigenspectrum': lambda args, dfs, path: plot_eigenspectrum(dfs['acts'], dfs['diff_rew'], dfs['ctxs'], T=args.window_size, hidden_dim=args.hidden_dim, folder_path=path, add_grid=args.add_grid, select_batch=args.select_batch, show_legend=False, add_ci=args.add_ci, add_std=args.add_std, cmap_tone=args.cmap_tone),
+        'eigenspectrum': lambda args, dfs, path: plot_eigenspectrum(dfs['acts'], dfs['diff_rew'], dfs['ctxs'], T=args.window_size, hidden_dim=args.hidden_dim, folder_path=path, add_grid=args.add_grid, select_batch=args.select_batch, show_legend=False, add_ci=args.add_ci, add_std=args.add_std, cmap_tone=args.cmap_tone, ymin_limit=args.ymin_limit, ymax_limit=args.ymax_limit),
         
-        'eigenspectrum_iter': lambda args, dfs, path: plot_eigenspectrum(dfs['acts_iter_'+str(args.iter)], dfs['diff_rew_iter_'+str(args.iter)], dfs['ctxs'], T=args.window_size, add_grid=args.add_grid, hidden_dim=args.hidden_dim, folder_path=path, select_batch=args.select_batch, show_legend=False, add_ci=args.add_ci, add_std=args.add_std),
+        'eigenspectrum_iter': lambda args, dfs, path: plot_eigenspectrum(dfs['acts_iter_'+str(args.iter)], dfs['diff_rew_iter_'+str(args.iter)], dfs['ctxs'], T=args.window_size, add_grid=args.add_grid, hidden_dim=args.hidden_dim, folder_path=path, select_batch=args.select_batch, show_legend=False, add_ci=args.add_ci, add_std=args.add_std, ymin_limit=args.ymin_limit, ymax_limit=args.ymax_limit),
         
         'eigen_sv_cs': lambda args, dfs, path: plot_cs_eigen_sv(dfs['acts'], dfs['diff_rew'], dfs['ctxs'], dfs['output_weights'], args.window_size, args.hidden_dim, args.out_dim, folder_path=path, add_grid=args.add_grid, select_batch=args.select_batch, show_legend=False, add_ci=args.add_ci, add_std=args.add_std),
         
@@ -2759,7 +2800,7 @@ def create_plot_dispatcher():
         'plot_mu_iter': lambda args, dfs, path: plot_mu(dfs['acts_iter_'+str(args.iter)], dfs['diff_rew_iter_'+str(args.iter)], dfs['gammas_iter_'+str(args.iter)], dfs['lrs_iter_'+str(args.iter)], dfs['ctxs'], T=args.window_size, hidden_dim=args.hidden_dim, folder_path=path, add_grid=args.add_grid, select_batch=args.select_batch, show_legend=False, add_ci=args.add_ci, add_std=args.add_std, cmap_tone=args.cmap_tone, ymin_limit=args.ymin_limit, ymax_limit=args.ymax_limit),
         
         'plot_norm_mu_dependence': lambda args, dfs, path: plot_norm_mu_dependence(dfs['acts'], dfs['diff_rew'], dfs['gammas'], dfs['lrs'], dfs['output_weights'], dfs['ctxs'], T=args.window_size, hidden_dim=args.hidden_dim, folder_path=path, add_grid=args.add_grid, select_batch=args.select_batch, show_legend=False, add_ci=args.add_ci, add_std=args.add_std, cmap_tone=args.cmap_tone, add_legend=args.add_legend),
-
+                
         'stim_out': lambda args, dfs, path: [
             plot_angle_diff_histogram(dfs['stimuli'], dfs['outputs'], folder_path=path, timesteps=dfs['timesteps']),
             plot_polar_hist_angle_diff(dfs['stimuli'], dfs['outputs'], dfs['timesteps'], folder_path=path),

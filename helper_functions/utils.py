@@ -19,6 +19,17 @@ def get_parent_dir():
     project_dir = os.path.abspath(os.path.join(os.getcwd(), os.pardir))
     sys.path.append(project_dir)
 
+# return losses
+def return_losses(df_info):
+    arr_losses = df_info.to_numpy()[:, 1]
+    return arr_losses
+
+
+# return losses
+def return_accs(df_info):
+    arr_losses = df_info.to_numpy()[:, 2]
+    return arr_losses
+
 # function that creates a new folder and deletes if it existed
 def make_folder(folder_name: str):
     folder_path = os.path.join(os.getcwd(), folder_name)
